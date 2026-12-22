@@ -32,20 +32,23 @@
 
   <div class="layout">
     <nav class="nav no-print" aria-label="Etapas do estudo">
-      <a href="#s-premissas">1. Premissas</a>
-      <a href="#s-dim">2. Dimensionamento</a>
-      <a href="#s-op">3. Operação diária</a>
-      <a href="#s-rte">4. Eficiência</a>
-      <a href="#s-vida">5. Vida útil</a>
-      <a href="#s-aug">6. Reposição de capacidade</a>
-      <a href="#s-diesel" data-est="diesel">7. Diesel × BESS</a>
-      <a href="#s-fin">8. Retorno financeiro</a>
-      <a href="#s-diag">9. Diagrama de implantação</a>
+      <a href="#s-projeto">Projeto e tarifas</a>
+      <a href="#s-carga">Perfil de carga</a>
+      <a href="#s-estrategia">Estratégia</a>
+      <a href="#s-backup">Backup</a>
+      <a href="#s-dim">Dimensionamento</a>
+      <a href="#s-op">Operação e verificações</a>
+      <a href="#s-rte">Eficiência</a>
+      <a href="#s-vida">Vida útil</a>
+      <a href="#s-aug">Reposição de capacidade</a>
+      <a href="#s-diesel" data-est="diesel">Diesel × BESS</a>
+      <a href="#s-fin">Retorno financeiro</a>
+      <a href="#s-diag">Diagrama de implantação</a>
     </nav>
 
     <div class="content">
-      <section id="s-premissas">
-        <h2><span>1</span> Premissas</h2>
+      <section id="s-projeto">
+        <h2><span></span> Projeto e tarifas</h2>
         <div class="cols3">
           <fieldset>
             <legend>Projeto</legend>
@@ -61,46 +64,7 @@
           </fieldset>
 
           <fieldset>
-            <legend>Estratégia</legend>
-            <div id="est" class="seg" role="group" aria-label="Estratégia do BESS">
-              <button type="button" data-v="shift">Deslocar a ponta</button>
-              <button type="button" data-v="peak">Cortar o pico</button>
-              <button type="button" data-v="diesel">Substituir diesel</button>
-            </div>
-            <p class="hint" id="est-hint"></p>
-            <div data-est="shift" class="stack">
-              <label>Energia a deslocar no período (kWh)<input class="inp" type="number" min="0" step="1" data-k="energiaPeriodo"></label>
-              <div class="f2">
-                <label>Dias de operação no período<input class="inp" type="number" min="1" max="31" step="1" data-k="dias"></label>
-                <label>Ciclos por dia<input class="inp" type="number" min="0.1" max="4" step="0.1" data-k="ciclosDia"></label>
-              </div>
-            </div>
-            <div data-est="peak" class="stack">
-              <label>Limite desejado (kW)<input class="inp" type="number" min="0" step="1" data-k="limite"></label>
-              <div class="f2" data-sem-curva>
-                <label>Pico medido (kW)<input class="inp" type="number" min="0" step="1" data-k="picoMedido"></label>
-                <label>Duração do pico (h)<input class="inp" type="number" min="0.25" step="0.25" data-k="duracaoPico"></label>
-                <label title="Fração da área do retângulo potência × duração que o pico realmente ocupa">Fator de forma<input class="inp" type="number" min="0.1" max="1" step="0.05" data-k="fatorForma"></label>
-              </div>
-              <label>Dias com pico por mês<input class="inp" type="number" min="1" max="31" step="1" data-k="eventosMes"></label>
-            </div>
-            <div data-est="diesel" class="stack">
-              <div class="f2">
-                <label>Potência atendida pelo gerador (kW)<input class="inp" type="number" min="0" step="1" data-k="potGerador"></label>
-                <label>Horas por dia<input class="inp" type="number" min="0.5" step="0.5" data-k="horasGerador"></label>
-              </div>
-              <label>Dias de uso por mês<input class="inp" type="number" min="1" max="31" step="1" data-k="diasGerador"></label>
-            </div>
-            <div class="f2">
-              <label>Início da ponta (h)<input class="inp" type="number" min="0" max="23" step="1" data-k="pontaIni"></label>
-              <label>Duração da ponta (h)<input class="inp" type="number" min="1" max="8" step="1" data-k="pontaDur"></label>
-              <label>Início da recarga (h)<input class="inp" type="number" min="0" max="23" step="1" data-k="recargaIni"></label>
-              <label>Duração da recarga (h)<input class="inp" type="number" min="1" max="12" step="1" data-k="recargaDur"></label>
-            </div>
-          </fieldset>
-
-          <fieldset>
-            <legend>Tarifas e equipamento</legend>
+            <legend>Tarifas</legend>
             <div class="f2">
               <label data-mer="acr" title="Energia e uso do sistema, com impostos">Energia na ponta (R$/kWh)<input class="inp" type="number" min="0" step="0.01" data-k="tPonta"></label>
               <label data-mer="acr" title="Energia e uso do sistema, com impostos">Fora de ponta (R$/kWh)<input class="inp" type="number" min="0" step="0.01" data-k="tFora"></label>
@@ -109,7 +73,14 @@
               <label data-mer="acl" title="Tarifa de uso do sistema de distribuição, com impostos">Uso da rede fora de ponta (R$/kWh)<input class="inp" type="number" min="0" step="0.01" data-k="tusdFora"></label>
               <label title="Na modalidade azul, é a demanda fora de ponta">Demanda (R$/kW)<input class="inp" type="number" min="0" step="0.5" data-k="tDemanda"></label>
               <label data-mod="azul">Demanda na ponta (R$/kW)<input class="inp" type="number" min="0" step="0.5" data-k="tDemandaPonta"></label>
+              <label>Início da ponta (h)<input class="inp" type="number" min="0" max="23" step="1" data-k="pontaIni"></label>
+              <label>Duração da ponta (h)<input class="inp" type="number" min="1" max="8" step="1" data-k="pontaDur"></label>
             </div>
+            <p class="hint">Use os valores da fatura, com impostos. O horário de ponta é definido pela distribuidora.</p>
+          </fieldset>
+
+          <fieldset>
+            <legend>Equipamento</legend>
             <label>Modelo do equipamento<input class="inp" data-k="modelo" maxlength="120" placeholder="opcional; aparece no relatório"></label>
             <div class="f2">
               <label>Energia por unidade (kWh)<input class="inp" type="number" min="1" step="1" data-k="eUnit"></label>
@@ -118,31 +89,135 @@
               <label title="Unidade a mais só quando faltar mais que isto">Déficit aceito (%)<input class="inp" type="number" min="0" max="30" step="0.5" data-k="tolerancia"></label>
             </div>
           </fieldset>
+        </div>
+      </section>
 
-          <fieldset>
-            <legend>Backup</legend>
-            <label>Manter cargas ligadas quando faltar rede?<select class="inp" data-k="backup"><option value="sim">Sim, com cabine de transferência</option><option value="nao">Não, BESS direto no quadro geral</option></select></label>
-            <div data-backup class="stack">
-              <label>Cargas críticas (kW)<input class="inp" type="number" min="0" step="1" data-k="potCritica"></label>
-              <div class="f2">
-                <label title="Energia guardada só para o backup, que a operação diária não usa. 0 deixa o backup com o que houver na bateria">Reserva garantida (h)<input class="inp" type="number" min="0" max="72" step="0.5" data-k="autonomia"></label>
-                <label title="Quantas unidades o fabricante permite em paralelo formando a rede da ilha">Unidades em paralelo na ilha, máximo<input class="inp" type="number" min="1" max="100" step="1" data-k="maxIlha"></label>
+      <section id="s-carga">
+        <h2><span></span> Perfil de carga</h2>
+        <p class="hint">Escolha a curva mais parecida com a da instalação e informe o pico. O dimensionamento, a operação diária e a economia partem daqui. A faixa clara é o horário de ponta.</p>
+        <div id="perfis" class="gallery" role="group" aria-label="Perfil de carga"></div>
+        <div class="cols2 wide-right">
+          <div class="stack">
+            <label>Pico da instalação (kW)<input class="inp" type="number" min="1" step="1" data-k="picoMedido"></label>
+            <p class="hint" id="pico-hint"></p>
+            <div id="carga-facts" class="facts"></div>
+          </div>
+          <div id="ch-carga" class="chart"></div>
+        </div>
+        <details id="det-horas">
+          <summary>Ajustar hora a hora</summary>
+          <p class="hint">Parte do perfil escolhido. Edite os valores em kW ou cole uma coluna de 24 números do Excel na primeira célula.</p>
+          <div id="horas" class="horas"></div>
+        </details>
+        <details id="det-curva">
+          <summary>Tenho a medição da concessionária (memória de massa)</summary>
+          <div class="cols2">
+            <div class="stack">
+              <label>Arquivo da medição (.csv ou .txt)<input class="inp" type="file" id="curva" accept=".csv,.txt,text/csv,text/plain"></label>
+              <div class="bar no-print">
+                <button class="btn btn-secondary" id="curva-modelo" type="button">Baixar modelo</button>
+                <button class="btn btn-secondary" id="curva-del" type="button" hidden>Remover a medição</button>
               </div>
-              <p class="hint">Considere a partida dos motores ao informar as cargas críticas: em ilha, só o BESS sustenta esse pico.</p>
+              <p class="hint" id="curva-info" role="status"></p>
+              <p class="hint">Está em Excel? Abra a planilha e use Arquivo, Salvar como, CSV. O arquivo é lido no seu navegador e não é enviado.</p>
             </div>
-          </fieldset>
+            <div>
+              <h3>Formato esperado</h3>
+              <pre class="modelo">Data;Hora;Demanda (kW)
+01/11/2026;00:00;312,5
+01/11/2026;00:15;308,0
+01/11/2026;00:30;305,2</pre>
+              <ul class="notes">
+                <li>Uma linha por medição, a cada 5, 10, 15, 30 ou 60 minutos.</li>
+                <li>Pelo menos um dia completo. Um mês ou mais representa melhor a instalação.</li>
+                <li>Data como 01/11/2026 ou 2026-11-01, na mesma coluna da hora ou em outra.</li>
+                <li>Separador ponto e vírgula, tabulação ou vírgula. Outras colunas são ignoradas.</li>
+                <li>Se o título da coluna disser kWh, o valor é convertido para kW.</li>
+              </ul>
+            </div>
+          </div>
+        </details>
+      </section>
 
-          <fieldset>
-            <legend>Curva de carga medida</legend>
-            <label>Arquivo CSV com data, hora e kW<input class="inp" type="file" id="curva" accept=".csv,.txt,text/csv"></label>
-            <p class="hint" id="curva-info"></p>
-            <button class="btn btn-secondary" id="curva-del" type="button" hidden>Remover a curva</button>
-          </fieldset>
+      <section id="s-estrategia">
+        <h2><span></span> Estratégia</h2>
+        <div class="cols2">
+          <div class="stack">
+            <div id="est" class="seg" role="group" aria-label="Estratégia do BESS">
+              <button type="button" data-v="shift">Deslocar a ponta</button>
+              <button type="button" data-v="peak">Cortar o pico</button>
+              <button type="button" data-v="diesel">Substituir diesel</button>
+            </div>
+            <p class="hint" id="est-hint"></p>
+            <div class="f2">
+              <label>Início da recarga (h)<input class="inp" type="number" min="0" max="23" step="1" data-k="recargaIni"></label>
+              <label>Duração da recarga (h)<input class="inp" type="number" min="1" max="12" step="1" data-k="recargaDur"></label>
+            </div>
+          </div>
+          <div class="stack">
+            <h3>Quanto a bateria precisa entregar</h3>
+            <div id="nec" class="seg" role="group" aria-label="Origem da necessidade">
+              <button type="button" data-v="perfil">Calcular pela curva</button>
+              <button type="button" data-v="manual">Informar valores</button>
+            </div>
+            <div data-est="shift" class="stack">
+              <label data-nec="perfil">Parte do consumo na ponta a atender (%)<input class="inp" type="number" min="1" max="100" step="5" data-k="cobertura"></label>
+              <label data-nec="manual">Energia a deslocar no período (kWh)<input class="inp" type="number" min="0" step="1" data-k="energiaPeriodo"></label>
+              <div class="f2">
+                <label>Dias de operação por mês<input class="inp" type="number" min="1" max="31" step="1" data-k="dias"></label>
+                <label>Ciclos por dia<input class="inp" type="number" min="0.1" max="4" step="0.1" data-k="ciclosDia"></label>
+              </div>
+            </div>
+            <div data-est="peak" class="stack">
+              <div class="f2">
+                <label>Limite desejado (kW)<input class="inp" type="number" min="0" step="1" data-k="limite"></label>
+                <label>Dias com pico por mês<input class="inp" type="number" min="1" max="31" step="1" data-k="eventosMes"></label>
+                <label data-nec="manual">Duração do pico (h)<input class="inp" type="number" min="0.25" step="0.25" data-k="duracaoPico"></label>
+                <label data-nec="manual" title="Fração da área do retângulo potência × duração que o pico realmente ocupa">Fator de forma<input class="inp" type="number" min="0.1" max="1" step="0.05" data-k="fatorForma"></label>
+              </div>
+            </div>
+            <div data-est="diesel" class="stack">
+              <div class="f2">
+                <label>Potência atendida pelo gerador (kW)<input class="inp" type="number" min="0" step="1" data-k="potGerador"></label>
+                <label>Horas por dia, a partir da ponta<input class="inp" type="number" min="0.5" step="0.5" data-k="horasGerador"></label>
+              </div>
+              <label>Dias de uso por mês<input class="inp" type="number" min="1" max="31" step="1" data-k="diasGerador"></label>
+            </div>
+            <p class="hint" id="nec-hint"></p>
+          </div>
+        </div>
+      </section>
+
+      <section id="s-backup">
+        <h2><span></span> Backup</h2>
+        <div class="cols2">
+          <div class="stack">
+            <h3>Quando faltar rede, alguma carga precisa continuar ligada?</h3>
+            <div class="seg bk" role="group" aria-label="Backup">
+              <button type="button" data-v="sim">Sim, manter cargas críticas</button>
+              <button type="button" data-v="nao">Não, só economia</button>
+            </div>
+            <p class="hint" id="bk-hint"></p>
+            <div data-backup class="stack">
+              <div class="f2">
+                <label>Cargas críticas, total (kW)<input class="inp" type="number" min="0" step="1" data-k="potCritica" id="pot-critica"></label>
+                <label title="Energia guardada só para o backup, que a operação diária não usa. 0 deixa o backup com o que houver na bateria">Horas garantidas sem rede<input class="inp" type="number" min="0" max="72" step="0.5" data-k="autonomia"></label>
+              </div>
+              <label title="Quantas unidades o fabricante permite em paralelo quando elas formam a rede da ilha">Máximo de unidades em paralelo sem rede<input class="inp" type="number" min="1" max="100" step="1" data-k="maxIlha"></label>
+              <div id="ilha-facts" class="facts"></div>
+            </div>
+          </div>
+          <div data-backup>
+            <h3>Quais são as cargas críticas</h3>
+            <p class="hint">Não sabe o total? Monte a lista e o app soma. As potências sugeridas são ilustrativas: ajuste pela placa do equipamento.</p>
+            <div id="crit-add" class="chips no-print" role="group" aria-label="Adicionar carga típica"></div>
+            <div id="crit-lista"></div>
+          </div>
         </div>
       </section>
 
       <section id="s-dim">
-        <h2><span>2</span> Dimensionamento</h2>
+        <h2><span></span> Dimensionamento</h2>
         <div class="cols2">
           <div>
             <h3>Memória de cálculo</h3>
@@ -159,18 +234,16 @@
       </section>
 
       <section id="s-op">
-        <h2><span>3</span> Operação diária</h2>
+        <h2><span></span> Operação e verificações</h2>
         <p class="hint" id="dia-hint"></p>
         <div id="ch-dia" class="chart"></div>
         <div id="dia-facts" class="facts"></div>
-        <div id="ilha">
-          <h3>Quando falta rede</h3>
-          <div id="ilha-facts" class="facts"></div>
-        </div>
+        <h3>Verificações do estudo</h3>
+        <div class="tbl-wrap"><table class="tbl" id="checks"></table></div>
       </section>
 
       <section id="s-rte">
-        <h2><span>4</span> Eficiência de ida e volta</h2>
+        <h2><span></span> Eficiência de ida e volta</h2>
         <div class="cols2">
           <div>
             <p class="hint">Do que entra da rede na recarga ao que chega à carga na descarga. Cada etapa tira a sua parte; o total é o rendimento no ponto de conexão.</p>
@@ -191,7 +264,7 @@
       </section>
 
       <section id="s-vida">
-        <h2><span>5</span> Vida útil e retenção de capacidade</h2>
+        <h2><span></span> Vida útil e retenção de capacidade</h2>
         <div class="cols2">
           <div>
             <div class="f2">
@@ -215,7 +288,7 @@
       </section>
 
       <section id="s-aug">
-        <h2><span>6</span> Reposição de capacidade</h2>
+        <h2><span></span> Reposição de capacidade</h2>
         <p class="hint">Duas formas de manter a entrega até o fim do horizonte: comprar a mais no início, ou começar com o necessário e acrescentar unidades quando a capacidade cair.</p>
         <div class="cols2">
           <div>
@@ -232,7 +305,7 @@
       </section>
 
       <section id="s-diesel" data-est="diesel">
-        <h2><span>7</span> Diesel × BESS</h2>
+        <h2><span></span> Diesel × BESS</h2>
         <div class="cols2">
           <div>
             <div class="f2">
@@ -254,7 +327,7 @@
       </section>
 
       <section id="s-fin">
-        <h2><span>8</span> Retorno financeiro</h2>
+        <h2><span></span> Retorno financeiro</h2>
         <div class="cols2">
           <div>
             <div class="f2">
@@ -280,7 +353,7 @@
       </section>
 
       <section id="s-diag">
-        <h2><span>9</span> Diagrama de implantação</h2>
+        <h2><span></span> Diagrama de implantação</h2>
         <div class="cols2 wide-right">
           <div>
             <fieldset>
@@ -292,6 +365,13 @@
                 <label><span id="pl-kva-rot"></span><input class="inp" type="number" min="1" step="1" id="pl-kva"></label>
               </div>
               <label>Geração solar (kWp)<input class="inp" type="number" min="0" step="1" id="pl-fv"></label>
+              <div>
+                <h3>Backup</h3>
+                <div class="seg bk" role="group" aria-label="Backup no diagrama">
+                  <button type="button" data-v="sim">Com backup</button>
+                  <button type="button" data-v="nao">Sem backup</button>
+                </div>
+              </div>
               <p class="hint">A geração solar aparece no diagrama, mas ainda não entra no cálculo de energia e economia.</p>
             </fieldset>
             <h3>Onde conectar o BESS</h3>

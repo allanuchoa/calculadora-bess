@@ -11,20 +11,34 @@
   };
   const KVA = [75, 112.5, 150, 225, 300, 500, 750, 1000, 1500, 2000, 2500, 3000, 5000];
   const FP = 0.92;   // fator de potência de referência para converter kW em kVA
-  // perfil industrial típico, normalizado pelo pico (ilustrativo)
-  const SHAPE = [.55, .52, .5, .5, .52, .6, .75, .9, .97, 1, .98, .92, .9, .96, 1, .99, .95, .9, .85, .8, .75, .7, .62, .58];
+  // Formas típicas do dia, normalizadas pelo pico (ilustrativas, não são medições). As mesmas do app Curvas de Carga e Descarga, mais a industrial de dia cheio.
+  const PERFIS = {
+    industrial: { label: 'Indústria, dia cheio', nota: 'Forte das 7h às 21h', shape: [.55, .52, .5, .5, .52, .6, .75, .9, .97, 1, .98, .92, .9, .96, 1, .99, .95, .9, .85, .8, .75, .7, .62, .58] },
+    ind1: { label: 'Indústria, 1 turno', nota: 'Quase desliga à noite', shape: [.15, .15, .15, .15, .15, .2, .5, .9, 1, 1, 1, .75, .8, 1, 1, 1, .95, .6, .3, .2, .15, .15, .15, .15] },
+    ind3: { label: 'Indústria, 3 turnos', nota: 'Quase constante o dia todo', shape: [.85, .85, .85, .85, .85, .82, .8, .9, .95, 1, 1, .95, .9, .95, 1, 1, .95, .9, .9, .92, .9, .88, .86, .85] },
+    comercial: { label: 'Comércio e escritório', nota: 'Horário comercial', shape: [.2, .2, .2, .2, .2, .22, .3, .5, .8, .95, 1, 1, .95, .98, 1, 1, .97, .9, .7, .45, .3, .25, .22, .2] },
+    mercado: { label: 'Supermercado', nota: 'Refrigeração à noite, pico às 18h', shape: [.45, .43, .42, .42, .43, .48, .6, .75, .85, .9, .95, .97, 1, 1, .98, .97, .97, 1, 1, .95, .85, .7, .55, .48] },
+    hospital: { label: 'Hospital', nota: 'Base alta, sem parar', shape: [.6, .58, .57, .57, .58, .62, .72, .85, .95, 1, 1, .98, .97, .98, 1, .98, .95, .9, .85, .8, .75, .7, .65, .62] },
+    residencial: { label: 'Condomínio residencial', nota: 'Pico à noite', shape: [.35, .3, .28, .27, .28, .35, .5, .6, .55, .5, .48, .5, .55, .5, .47, .48, .55, .7, .9, 1, .95, .85, .65, .45] },
+    rural: { label: 'Irrigação noturna', nota: 'Das 21h às 6h', shape: [1, 1, 1, 1, 1, .95, .5, .25, .2, .2, .2, .2, .2, .2, .2, .2, .2, .2, .2, .2, .25, .7, 1, 1] },
+    plano: { label: 'Constante', nota: 'Mesma carga o dia todo', shape: new Array(24).fill(1) }
+  };
+  // quantas vezes a potência nominal um motor pede na partida (ordem de grandeza; confirmar com o motor e a chave de partida)
+  const PARTIDA = { nao: 1, inversor: 1, suave: 3, direta: 7 };
 
   const DEF = {
     nome: '', aplicacao: '', concessionaria: '', grupo: 'A4', modalidade: 'verde', estrategia: 'shift',
-    demandaContratada: 470,
+    demandaContratada: 560,
+    perfil: 'industrial', horas: null,                                     // um dos PERFIS, 'manual' (24 kW em horas) ou 'medida' (curva importada)
+    necessidade: 'perfil', cobertura: 50,                                  // 'perfil': energia e potência saem da curva; 'manual': valores informados
     energiaPeriodo: 4620, dias: 22, ciclosDia: 1,                          // deslocamento de carga
-    picoMedido: 560, limite: 470, duracaoPico: 2, fatorForma: 0.6, eventosMes: 22,   // corte de pico
+    picoMedido: 560, limite: 530, duracaoPico: 2, fatorForma: 0.6, eventosMes: 22,   // corte de pico
     potGerador: 300, horasGerador: 3, diasGerador: 22, consumoEspecifico: 0.30, precoDiesel: 6.20, omGerador: 0.12,
     emissaoDiesel: 2.68, emissaoRede: 0.04,                                // kgCO2 por litro e por kWh
     pontaIni: 18, pontaDur: 3, recargaIni: 0, recargaDur: 6,
     tPonta: 2.02, tFora: 0.42, tDemanda: 32, tDemandaPonta: 55,
     mercado: 'acr', precoLivre: 0.30, tusdPonta: 1.60, tusdFora: 0.14,      // mercado livre: energia única + uso da rede por posto
-    backup: 'sim', potCritica: 50, autonomia: 0, maxIlha: 10,              // autonomia = horas de reserva que a operação diária não usa
+    backup: 'sim', potCritica: 50, autonomia: 0, maxIlha: 10, criticas: [],              // autonomia = horas de reserva que a operação diária não usa
     modelo: '', eUnit: 261, pUnit: 125, dod: 90, eol: 70, ciclosGarantidos: 8000,
     rteBat: 95, pcs: 98.5, trafo: 99, nTrafos: 0, cabos: 99.5, aux: 1.5,
     horizonte: 15, parcelaCalendario: 30, tolerancia: 4, anoProjeto: 0,
@@ -33,7 +47,7 @@
     curva: null,                                                           // {tip:[96 kW], max:[96 kW], dias, nome}: dia útil médio e dia de maior pico
     planta: { gerador: true, gerTensao: 'bt', kvaGerador: 250, trafos: [750], topologia: 'bt', fv: 0 }
   };
-  const LIM = { duracaoPico: [0.25, 24], horasGerador: [0.5, 24], autonomia: [0, 72], maxIlha: [1, 100], dias: [1, 31], ciclosDia: [0.1, 4], pontaIni: [0, 23], pontaDur: [1, 8], recargaIni: [0, 23], recargaDur: [1, 12], dod: [10, 100], eol: [40, 95],
+  const LIM = { duracaoPico: [0.25, 24], horasGerador: [0.5, 24], autonomia: [0, 72], cobertura: [1, 100], maxIlha: [1, 100], dias: [1, 31], ciclosDia: [0.1, 4], pontaIni: [0, 23], pontaDur: [1, 8], recargaIni: [0, 23], recargaDur: [1, 12], dod: [10, 100], eol: [40, 95],
     rteBat: [50, 100], pcs: [80, 100], trafo: [90, 100], nTrafos: [0, 4], cabos: [90, 100], aux: [0, 20], horizonte: [1, 30], parcelaCalendario: [0, 100],
     tolerancia: [0, 30], anoProjeto: [0, 30], fatorForma: [0.1, 1], quedaPreco: [0, 20], taxa: [0, 50], reajuste: [0, 30], opexPct: [0, 20] };
 
@@ -41,7 +55,7 @@
   function clean(p) {
     const o = JSON.parse(JSON.stringify(DEF)); p = p && typeof p === 'object' ? p : {};
     for (const k in DEF) {
-      if (k === 'planta' || k === 'curva') continue;
+      if (k === 'planta' || k === 'curva' || k === 'horas' || k === 'criticas') continue;
       if (typeof DEF[k] === 'number') { const v = +p[k]; if (p[k] !== '' && p[k] != null && isFinite(v)) o[k] = LIM[k] ? clamp(v, LIM[k][0], LIM[k][1]) : Math.max(v, 0); }
       else if (typeof p[k] === 'string') o[k] = p[k].slice(0, 120);
     }
@@ -52,6 +66,15 @@
     if (!['sim', 'nao'].includes(o.backup)) o.backup = 'sim';
     const cv = p.curva, dia96 = a => Array.isArray(a) && a.length === 96 && a.every(v => typeof v === 'number' && isFinite(v) && v >= 0);
     if (cv && typeof cv === 'object' && dia96(cv.tip) && dia96(cv.max)) o.curva = { tip: cv.tip.slice(), max: cv.max.slice(), dias: Math.max(0, +cv.dias || 0), nome: String(cv.nome || '').slice(0, 120) };
+    if (Array.isArray(p.horas) && p.horas.length === 24) o.horas = p.horas.map(v => (isFinite(+v) && +v > 0 ? +v : 0));
+    const tem = k => PERFIS.hasOwnProperty(k) || (k === 'manual' && o.horas) || (k === 'medida' && o.curva);
+    if (p.perfil == null && o.curva) o.perfil = 'medida';
+    if (!tem(o.perfil)) o.perfil = DEF.perfil;
+    if (o.perfil === 'manual') o.picoMedido = Math.max(...o.horas); else if (o.perfil === 'medida') o.picoMedido = Math.max(...o.curva.max);
+    // estudo salvo antes dos perfis: vale o que o usuário informou
+    if (!['perfil', 'manual'].includes(p.necessidade)) o.necessidade = p.energiaPeriodo != null || p.duracaoPico != null ? 'manual' : 'perfil';
+    if (Array.isArray(p.criticas)) o.criticas = p.criticas.filter(c => c && typeof c === 'object').slice(0, 20).map(c => ({ nome: String(c.nome || '').slice(0, 60), kw: isFinite(+c.kw) ? Math.max(+c.kw, 0) : 0, partida: PARTIDA.hasOwnProperty(c.partida) ? c.partida : 'nao' }));
+    if (o.criticas.length) o.potCritica = sum(o.criticas.map(c => c.kw));
     const pl = p.planta && typeof p.planta === 'object' ? p.planta : {};
     o.planta.gerador = pl.gerador == null ? DEF.planta.gerador : !!pl.gerador;
     if (isFinite(+pl.kvaGerador) && +pl.kvaGerador > 0) o.planta.kvaGerador = +pl.kvaGerador;
@@ -80,26 +103,44 @@
     // reserva: energia guardada para o backup; pDim: potência que dimensiona (a do ciclo ou a das cargas críticas)
     const crit = p.backup === 'sim' ? p.potCritica : 0, reserva = crit * p.autonomia;
     const fim = o => ({ ...o, reserva, eExig: o.eCiclo + reserva, pDim: Math.max(o.pReq, crit) });
+    const b = baseLoad(p), auto = p.necessidade === 'perfil', dur = p.estrategia === 'diesel' ? p.horasGerador : p.pontaDur;
+    const naPonta = b.tip.filter((_, i) => inWin(i * b.dt, p.pontaIni, dur)), kwh = a => sum(a) * b.dt;
     if (p.estrategia === 'peak') {
-      if (p.curva) { const ex = p.curva.max.map(v => Math.max(v - p.limite, 0)); return fim({ eCiclo: sum(ex) / 4, pReq: Math.max(...ex), ciclosAno: p.eventosMes * 12, horas: ex.filter(v => v > 0).length / 4 }); }
+      if (auto) { const ex = b.max.map(v => Math.max(v - p.limite, 0)); return fim({ eCiclo: kwh(ex), pReq: Math.max(...ex), ciclosAno: p.eventosMes * 12, horas: ex.filter(v => v > 1e-9).length * b.dt }); }
       const pw = Math.max(p.picoMedido - p.limite, 0); return fim({ eCiclo: pw * p.duracaoPico * p.fatorForma, pReq: pw, ciclosAno: p.eventosMes * 12, horas: p.duracaoPico });
     }
-    if (p.estrategia === 'diesel') return fim({ eCiclo: p.potGerador * p.horasGerador, pReq: p.potGerador, ciclosAno: p.diasGerador * 12, horas: p.horasGerador });
-    const e = p.dias > 0 && p.ciclosDia > 0 ? p.energiaPeriodo / p.dias / p.ciclosDia : 0;
-    return fim({ eCiclo: e, pReq: e / p.pontaDur, ciclosAno: p.dias * 12 * p.ciclosDia, horas: p.pontaDur });
+    if (p.estrategia === 'diesel') {
+      const at = naPonta.map(v => Math.min(v, p.potGerador));
+      return fim({ eCiclo: auto ? kwh(at) : p.potGerador * p.horasGerador, pReq: auto ? Math.max(...at) : p.potGerador, ciclosAno: p.diasGerador * 12, horas: p.horasGerador });
+    }
+    const ciclosAno = p.dias * 12 * p.ciclosDia;
+    if (auto) { const e = kwh(naPonta) * p.cobertura / 100 / p.ciclosDia; return fim({ eCiclo: e, pReq: nivel(c => kwh(naPonta.map(v => Math.min(v, c))), e, Math.max(...naPonta)), ciclosAno, horas: p.pontaDur }); }
+    const e = p.energiaPeriodo / p.dias / p.ciclosDia;
+    return fim({ eCiclo: e, pReq: e / p.pontaDur, ciclosAno, horas: p.pontaDur });
   }
 
   // ---------- dia de operação ----------
   const inWin = (h, ini, dur) => ((h - ini) % 24 + 24) % 24 < dur;
-  // carga do dia em passos de dt horas: curva medida (96 pontos) ou perfil ilustrativo (24)
+  // carga da instalação em passos de dt horas: tip = dia típico, max = dia de maior pico
+  function baseLoad(p) {
+    if (p.perfil === 'medida') return { dt: 0.25, tip: p.curva.tip.slice(), max: p.curva.max.slice() };
+    const a = p.perfil === 'manual' ? p.horas.slice() : PERFIS[p.perfil].shape.map(v => v * p.picoMedido);
+    return { dt: 1, tip: a, max: a.slice() };
+  }
+  const porHora = (a, dt) => dt === 1 ? a.slice() : Array.from({ length: 24 }, (_, h) => sum(a.slice(h / dt, (h + 1) / dt)) * dt);
   function loadDay(p, nd) {
-    const peak = p.estrategia === 'peak';
-    if (p.curva) return { dt: 0.25, carga: (peak ? p.curva.max : p.curva.tip).slice() };
-    if (!peak) return { dt: 1, carga: SHAPE.map(v => v * p.demandaContratada * 0.95) };
-    // corte de pico sem medição: o excesso informado (potência, duração e fator de forma) sobre uma base que não passa do limite
-    const carga = SHAPE.map(v => v * Math.min(p.limite, p.picoMedido)), k = Math.ceil(p.duracaoPico), ini = p.modalidade === 'azul' ? p.pontaIni : 14, um = Math.min(nd.pReq, nd.eCiclo);
+    const b = baseLoad(p);
+    if (p.estrategia !== 'peak') return { dt: b.dt, carga: b.tip };
+    if (p.necessidade === 'perfil') return { dt: b.dt, carga: b.max };
+    // pico informado: o excesso (potência, duração e fator de forma) sobre uma base que não passa do limite
+    const h24 = porHora(b.max, b.dt), topo = Math.max(...h24) || 1, carga = h24.map(v => v / topo * Math.min(p.limite, p.picoMedido)), k = Math.ceil(p.duracaoPico), ini = p.modalidade === 'azul' ? p.pontaIni : 14, um = Math.min(nd.pReq, nd.eCiclo);
     if (nd.pReq > 0) for (let i = 0; i < k; i++) carga[(ini + i) % 24] = p.limite + (i ? (nd.eCiclo - um) / (k - 1) : um);
     return { dt: 1, carga };
+  }
+  // leitura da curva para a tela
+  function resumoCarga(p) {
+    const b = baseLoad(p), kwhDia = sum(b.tip) * b.dt, pico = Math.max(...b.max), ponta = sum(b.tip.filter((_, i) => inWin(i * b.dt, p.pontaIni, p.pontaDur))) * b.dt;
+    return { ...b, horas: porHora(b.tip, b.dt), kwhDia, pico, fator: pico > 0 ? kwhDia / 24 / pico : 0, ponta, pontaPct: kwhDia > 0 ? ponta / kwhDia : 0 };
   }
   // nível c tal que a soma de fn(c) chega ao alvo; fn cresce com c
   const nivel = (fn, alvo, hi) => { let lo = 0; if (fn(hi) <= alvo) return hi; for (let i = 0; i < 60; i++) { const m = (lo + hi) / 2; if (fn(m) > alvo) hi = m; else lo = m; } return lo; };
@@ -250,7 +291,9 @@
     if (p.backup !== 'sim' || p.planta.topologia === 'atual') return { ativo: false, warns };
     if (porCabine > p.maxIlha) warns.push('Em ilha seriam ' + porCabine + ' unidades em paralelo na mesma cabine, acima do limite informado de ' + p.maxIlha + '.');
     if (p.planta.topologia !== 'bt' && p.potCritica < Math.max(...dia.carga) - 0.5) warns.push('Nesta topologia a ilha alimenta a planta inteira: a potência crítica deve cobrir a carga total, de até ' + Math.round(Math.max(...dia.carga)) + ' kW.');
-    return { ativo: true, porCabine, autonomiaCheia: h(cheia), autonomiaPosCiclo: h(cheia - dia.entregue), warns };
+    const motor = p.criticas.reduce((a, c) => (c.kw * PARTIDA[c.partida] - c.kw > a.extra ? { extra: c.kw * PARTIDA[c.partida] - c.kw, nome: c.nome } : a), { extra: 0, nome: '' }), partida = p.potCritica + motor.extra, pBess = n0 * p.pUnit;
+    if (motor.extra && partida > pBess) warns.push('Em ilha, a partida de "' + (motor.nome || 'motor') + '" pode pedir cerca de ' + Math.round(partida) + ' kW, e o BESS tem ' + Math.round(pBess) + ' kW. Use partida suave ou inversor, ou mais unidades.');
+    return { ativo: true, partida, motor: motor.extra > 0, pBess, porCabine, autonomiaCheia: h(cheia), autonomiaPosCiclo: h(cheia - dia.entregue), warns };
   }
 
   function core(p) {
@@ -292,8 +335,23 @@
     const pior = cheios.reduce((a, b) => (Math.max(...b.v) > Math.max(...a.v) ? b : a));
     return { tip: Array.from({ length: 96 }, (_, i) => r1(sum(base.map(d => d.v[i])) / base.length)), max: pior.v.map(r1), dias: cheios.length, nome: String(nome || '').slice(0, 120) };
   }
-  // premissas que a curva responde: pico medido e energia consumida na ponta
-  const fromCurve = (c, p) => ({ picoMedido: Math.max(...c.max), energiaPeriodo: Math.round(sum(c.tip.filter((_, i) => inWin(i / 4, p.pontaIni, p.pontaDur))) / 4 * p.dias) });
+  // o que o estudo confere, com o número que sustenta cada resposta; ok = null quando não se aplica
+  function verificar(p, nd, sz, dia, il) {
+    const R0 = v => Math.round(v).toLocaleString('pt-BR'), pico = Math.max(...dia.rec.map(h => dia.rede[h]), 0), out = [];
+    const add = (nome, ok, valor) => out.push({ nome, ok, valor });
+    add('O BESS entrega a potência exigida', sz.pNom >= nd.pDim * (1 - p.tolerancia / 100) - 0.5, R0(sz.pNom) + ' kW instalados, ' + R0(nd.pDim) + ' kW exigidos');
+    add('A energia exigida cabe na bateria', sz.coberturaBol >= 1 - p.tolerancia / 100 - 1e-9, R0(sz.entregavel) + ' kWh entregáveis, ' + R0(nd.eExig) + ' kWh exigidos (déficit aceito: ' + p.tolerancia + '%)');
+    add('Nada é injetado na rede', Math.min(...dia.rede) >= -1e-6, 'mínimo da rede no dia: ' + R0(Math.max(Math.min(...dia.rede), 0)) + ' kW');
+    add('A energia do ciclo é toda aproveitada', dia.entregue >= Math.min(sz.entregavel - nd.reserva, nd.eCiclo) - 1 || p.estrategia === 'peak', R0(dia.entregue) + ' kWh usados por ciclo');
+    if (p.estrategia === 'peak') add('O pico fica no limite desejado', dia.corte >= nd.pReq - 1, 'corte de ' + R0(dia.corte) + ' kW, desejado ' + R0(nd.pReq) + ' kW');
+    add('A recarga cabe na demanda contratada', !dia.rec.length ? dia.entregue <= 0 : pico <= p.demandaContratada + 0.5 && dia.pRec <= sz.pNom + 1e-6, 'até ' + R0(pico) + ' kW de ' + R0(p.demandaContratada) + ' kW');
+    add('Os transformadores suportam o dia com BESS', dia.usoTrafo <= 1.001, Math.round(dia.usoTrafo * 100) + ' % de ' + R0(sum(p.planta.trafos)) + ' kVA');
+    if (!il.ativo) { add('Backup das cargas críticas', null, 'sem backup neste estudo'); return out; }
+    add('O BESS sustenta as cargas críticas em ilha', il.pBess >= p.potCritica - 0.5, R0(p.potCritica) + ' kW críticos, ' + R0(il.pBess) + ' kW de BESS');
+    add('A partida dos motores cabe na ilha', il.motor ? il.partida <= il.pBess : null, il.motor ? 'até ' + R0(il.partida) + ' kW na partida' : 'nenhum motor com partida pesada informado');
+    add('Unidades em paralelo dentro do limite', il.porCabine <= p.maxIlha, il.porCabine + ' por cabine, máximo ' + p.maxIlha);
+    return out;
+  }
 
   function run(input) {
     const p = clean(input);
@@ -304,13 +362,13 @@
     const warns = [];
     if (nd.eCiclo <= 0) warns.push('A energia exigida por ciclo é zero: confira as premissas da estratégia.');
     if (sz.coberturaPot < 1 - 1e-9 && sz.n * p.pUnit < nd.pDim) warns.push('A potência instalada (' + Math.round(sz.pNom) + ' kW) fica abaixo da exigida (' + Math.round(nd.pDim) + ' kW).');
-    if (sz.coberturaBol < 1 - 1e-9) warns.push('Com ' + sz.n + ' unidade(s) o sistema entrega ' + Math.round(sz.coberturaBol * 100) + '% da energia exigida já no início de vida.');
+    if (sz.coberturaBol < 1 - p.tolerancia / 100 - 1e-9) warns.push('Com ' + sz.n + ' unidade(s) o sistema entrega ' + Math.round(sz.coberturaBol * 100) + '% da energia exigida já no início de vida.');
     const dia = profile(p, nd, e, sz, ld), il = ilha(p, nd, e, sz, plan, dia);
     return { p, eff: e, need: nd, size: sz, ret, planos: pl, plano: plan, fin, finAlt: finance(p, nd, e, pl[p.plano === 'aug' ? 'bol' : 'aug'], ld), sens: sens(p), ilha: il, perdaSerie: perdaSerie(p, ld),
-      diesel: diesel(p, nd, e, sz), dia, warns: warns.concat(il.warns),
+      diesel: diesel(p, nd, e, sz), dia, carga: resumoCarga(p), checks: verificar(p, nd, { ...sz, n: plan.fleet[0].n, pNom: plan.fleet[0].n * p.pUnit, entregavel: plan.rows[0].entregavel, coberturaBol: plan.rows[0].cobertura }, dia, il), warns: warns.concat(il.warns),
       vida: { anoEol: anoEol ? anoEol.ano : null, anoGarantia: nd.ciclosAno > 0 ? p.ciclosGarantidos / nd.ciclosAno : null, anoDeficit: anoDeficit ? anoDeficit.ano : null } };
   }
 
-  const BE = { DEF, KVA, SHAPE, clean, eff, need, soh, size, plans, finance, diesel, run, inWin, parseCurve, fromCurve };
+  const BE = { DEF, KVA, clean, eff, need, soh, size, plans, finance, diesel, run, inWin, parseCurve, PERFIS, PARTIDA };
   if (typeof module !== 'undefined' && module.exports) module.exports = BE; else root.BE = BE;
 })(typeof window !== 'undefined' ? window : globalThis);

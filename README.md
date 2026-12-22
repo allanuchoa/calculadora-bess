@@ -7,9 +7,12 @@ de energia em baterias. Neutra quanto a marca e modelo; o nome do equipamento é
 
 | Etapa | O que responde |
 |---|---|
-| Premissas | Estratégia (deslocar a ponta, cortar o pico, substituir diesel), mercado cativo ou livre, tarifas, equipamento, backup e curva de carga medida (CSV) |
+| Projeto e tarifas | Identificação, mercado cativo ou livre, tarifas, horário de ponta e equipamento |
+| Perfil de carga | Nove perfis prontos (indústria, comércio, hospital, irrigação e outros), ajuste hora a hora ou medição em CSV, com modelo para baixar |
+| Estratégia | Deslocar a ponta, cortar o pico ou substituir diesel; necessidade calculada pela curva ou informada |
+| Backup | Se há backup, quais são as cargas críticas (lista com tipo de partida ou total), horas garantidas e autonomia |
 | Dimensionamento | Quantas unidades, limitadas por energia ou por potência, com memória de cálculo |
-| Operação diária | O que a rede enxerga em um dia típico se a recarga cabe na demanda e nos transformadores, e a autonomia quando falta rede |
+| Operação e verificações | O que a rede enxerga em um dia típico e um quadro com o que o estudo atende ou precisa rever |
 | Eficiência | Cadeia de perdas da bateria ao ponto de conexão |
 | Vida útil | Capacidade ano a ano, fim de vida e quando a entrega cai abaixo do exigido |
 | Reposição de capacidade | Comprar a mais no início ou acrescentar unidades ao longo dos anos |

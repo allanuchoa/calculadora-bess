@@ -33,17 +33,22 @@ assert.ok(!/NaN/.test(BD.draw({ gerador: false, trafos: [500], n: 1, pUnit: 125,
 // EMS é controle: borda pontilhada em todas as topologias e, no distribuído, à esquerda do barramento e acima das pontas das cargas
 for (const gerador of [true, false]) for (const t of ['mt', 'serie', 'bt']) {
   const m = BD.draw({ ...base, gerador, topologia: t }).svg.match(/<rect x="([\d.]+)"[^>]*stroke-dasharray="5 4"\/><text[^>]*>EMS</);
-  assert.ok(m, t + ' EMS pontilhado'); if (t === 'bt') assert.ok(+m[1] + 72 < Math.min(...[...BD.draw({ ...base, gerador, topologia: t }).svg.matchAll(/<text x="([\d.]+)"[^>]*>QGBT</g)].map(q => +q[1])), 'EMS ao lado');
+  assert.ok(m, t + ' EMS pontilhado'); if (t === 'bt') assert.ok(+m[1] > Math.max(...[...BD.draw({ ...base, gerador, topologia: t }).svg.matchAll(/<text x="([\d.]+)"[^>]*>QGBT</g)].map(q => +q[1])), 'EMS ao lado');
 }
 // caso típico: um transformador, gerador em baixa tensão, backup das cargas críticas. Nada de chave ou barramento em média tensão
 const um = { gerador: true, gerTensao: 'bt', kvaGerador: 250, trafos: [750], n: 2, pUnit: 125, topologia: 'bt', potCritica: 50 }, tip = BD.draw(um).svg;
-['Barra crítica', 'transferência', 'QGBT', 'K1', 'K2', 'Cargas críticas', 'Média tensão'].forEach(x => assert.ok(tip.includes('>' + x + '<'), x));
-['TR-G', 'Chave de transferência', 'Barramento de média tensão', 'Transf.', 'Solar'].forEach(x => assert.ok(!tip.includes(x), x));
+['barra crítica', 'Cabine de transferência', 'QGBT', 'K1', 'K2', 'Cargas críticas', 'mantidas pelo BESS', 'desligam sem rede', 'medidor do EMS', 'disjuntor geral', 'intertravamento', 'Média tensão'].forEach(x => assert.ok(tip.includes('>' + x + '<'), x));
+['TR-G', 'Chave de transferência', 'barramento de média tensão', 'Transf.', 'Solar'].forEach(x => assert.ok(!tip.includes(x), x));
 assert.strictEqual(BD.draw(um).plano.cab[0], 500);   // 250 kW de recarga + 50 kW críticos, em passos de 250
-const nb = BD.draw({ ...um, backup: 'nao', fv: 100 }).svg; assert.ok(!/Barra crítica|transferência/.test(nb) && nb.includes('BESS') && nb.includes('100 kWp'));
+const nb = BD.draw({ ...um, backup: 'nao', fv: 100 }).svg; assert.ok(!/barra crítica|transferência/.test(nb) && nb.includes('BESS') && nb.includes('100 kWp'));
+// na tela só tokens do app; no arquivo só cores literais, que o PDF sabe ler
+const cores = s => [...s.matchAll(/(?:fill|stroke)="([^"]+)"/g)].map(m => m[1]).filter(v => v !== 'none');
+assert.ok(cores(BD.draw(um, { tema: 'tela' }).svg).every(v => v.startsWith('var(--'))); assert.ok(cores(tip).every(v => /^#[0-9a-f]{6}$/.test(v)));
+assert.ok(['atual', 'mt', 'serie', 'bt'].every(topologia => BD.titulo({ ...um, topologia }).length > 10));
 // nenhum texto sai da folha
 for (const topologia of ['atual', 'mt', 'serie', 'bt']) for (const gerTensao of ['bt', 'mt']) for (const trafos of [[750], [300, 300, 300]]) for (const backup of ['sim', 'nao']) {
   const d = BD.draw({ ...um, topologia, gerTensao, trafos, backup, fv: 90 }, { titulo: 'Estudo' });
+  for (const [, q] of d.svg.matchAll(/ d="([^"]+)"/g)) q.match(/[ML]([\d.-]+)/g).forEach(v => assert.ok(+v.slice(1) >= 10 && +v.slice(1) <= d.w - 10, [topologia, gerTensao, trafos, q].join(' ')));
   for (const [, x, z, a, w, s] of d.svg.matchAll(/<text x="([-\d.]+)" y="[^"]+" font-size="([\d.]+)"[^>]*text-anchor="(\w+)" font-weight="(\d+)">([^<]*)</g)) {
     const L = BD.textW(s, +z, +w >= 600) * 1.12, x1 = +x - L * { start: 0, middle: 0.5, end: 1 }[a]; assert.ok(x1 >= 0 && x1 + L <= d.w, [topologia, gerTensao, trafos, s].join(' '));
   }

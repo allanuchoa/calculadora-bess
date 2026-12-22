@@ -9,10 +9,14 @@
   const pct = (v, d = 1) => (v == null || !isFinite(v) ? '—' : f(v * 100, d) + ' %');
   const anos = v => (v == null ? 'não se paga no horizonte' : f(v, 1) + ' anos');
 
-  let raw, R, user = null, sims = [];
+  let raw, R, papel, user = null, sims = [];
   function load() { try { return JSON.parse(localStorage.getItem(LS)) || {}; } catch (e) { return {}; } }
   const save = () => { try { localStorage.setItem(LS, JSON.stringify(raw)); } catch (e) { /* sem armazenamento: segue sem lembrar */ } };
   function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => { t.hidden = true; }, 3200); }
+
+  // cargas críticas mais comuns: [nome, kW, partida]. Potências ilustrativas
+  const TIPICAS = [['Servidores e rede', 5, 'nao'], ['Iluminação de emergência', 3, 'nao'], ['Câmeras e segurança', 2, 'nao'], ['Computadores e caixas', 6, 'nao'], ['Câmara fria', 15, 'suave'], ['Bomba de água', 11, 'direta'], ['Bomba de incêndio', 30, 'direta'], ['Elevador', 12, 'inversor'], ['Ar-condicionado de sala técnica', 8, 'inversor'], ['Equipamentos médicos', 20, 'nao']];
+  const PART = { nao: 'Sem motor', inversor: 'Motor com inversor', suave: 'Motor com partida suave', direta: 'Motor com partida direta' };
 
   const HINT = {
     shift: 'Carrega fora de ponta e atende a carga no horário de ponta, quando a energia é mais cara.',
@@ -62,6 +66,32 @@
   }
   const table = (el, rows, head) => { el.innerHTML = (head ? '<thead><tr>' + head.map(h => '<th>' + h + '</th>').join('') + '</tr></thead>' : '') + '<tbody>' + rows.map(r => '<tr' + (r.cls ? ' class="' + r.cls + '"' : '') + '>' + (r.cells || r).map((c, i) => '<td>' + c + '</td>').join('') + '</tr>').join('') + '</tbody>'; };
 
+  // etapa do perfil de carga: galeria, curva do dia e leitura
+  function carga(p) {
+    const c = R.carga, peak = p.estrategia === 'peak', pts = a => { const m = Math.max(...a) || 1; return a.map((v, i) => (i * 96 / (a.length - 1)).toFixed(1) + ',' + (40 - v / m * 36).toFixed(1)).join(' '); };
+    const itens = Object.entries(BE.PERFIS).map(([k, x]) => [k, x.label, x.nota, x.shape]);
+    if (p.horas) itens.push(['manual', 'Ajustado por você', 'Hora a hora', p.horas]);
+    if (p.curva) itens.push(['medida', 'Medição importada', p.curva.nome || 'Memória de massa', p.curva.tip]);
+    const foco = document.activeElement && document.activeElement.dataset.p;
+    $('#perfis').innerHTML = itens.map(([k, l, n, a]) => '<button type="button" data-p="' + k + '" aria-pressed="' + (k === p.perfil) + '"><svg viewBox="0 0 96 42" preserveAspectRatio="none" aria-hidden="true"><rect x="' + p.pontaIni * 4 + '" y="0" width="' + Math.min(p.pontaDur, 24 - p.pontaIni) * 4 + '" height="42" class="band"/><polyline points="' + pts(a) + '"/></svg><b>' + esc(l) + '</b><span>' + esc(n) + '</span></button>').join('');
+    if (foco) { const b = $('#perfis [data-p="' + foco + '"]'); if (b) b.focus(); }
+    const fixo = p.perfil === 'manual' || p.perfil === 'medida', ip = $('[data-k=picoMedido]'); ip.disabled = fixo; if (fixo) ip.value = Math.round(p.picoMedido * 10) / 10;
+    $('#pico-hint').textContent = p.perfil === 'medida' ? 'Lido da medição importada.' : p.perfil === 'manual' ? 'Vem dos valores que você ajustou hora a hora.' : 'Está na fatura como demanda medida ou registrada. O perfil é ilustrativo e se ajusta a esse pico.';
+    $('#carga-facts').innerHTML = [['Consumo no dia', f(c.kwhDia) + ' kWh'], ['Consumo na ponta', f(c.ponta) + ' kWh (' + pct(c.pontaPct, 0) + ')'], ['Fator de carga', pct(c.fator, 0)]].map(([l, v]) => '<div><small>' + l + '</small><strong>' + v + '</strong></div>').join('');
+    const a = peak ? c.max : c.tip, lb = a.map((_, i) => hm(i * c.dt)), series = [{ name: p.perfil === 'medida' ? (peak ? 'Dia de maior pico' : 'Dia útil médio') : 'Carga', data: a, kind: 'line', cls: 'c-carga' }];
+    if (peak) series.push({ name: 'Limite desejado', data: a.map(() => p.limite), kind: 'dash', cls: 'c-alt' });
+    chart($('#ch-carga'), { title: 'Curva de carga do dia', unit: 'kW', h: 260, labels: lb, tipLabel: l => l, fmt: v => f(v) + ' kW', band: i => BE.inWin(i * c.dt, p.pontaIni, p.pontaDur), series });
+    $$('#horas input').forEach((el, h) => { if (el !== document.activeElement) el.value = Math.round(c.horas[h] * 10) / 10; });
+  }
+  const hm = t => Math.floor(t) + 'h' + (t % 1 ? String(Math.round(t % 1 * 60)).padStart(2, '0') : '');
+  // lista de cargas críticas: redesenhada só quando linhas entram ou saem, para não perder o foco
+  function criticas() {
+    const l = BE.clean(raw).criticas, el = $('#crit-lista'), ip = $('#pot-critica'); ip.disabled = l.length > 0; if (l.length) ip.value = BE.clean(raw).potCritica;
+    if (el.dataset.n === String(l.length) && el.contains(document.activeElement)) return;
+    el.dataset.n = l.length;
+    el.innerHTML = l.length ? '<table class="tbl crit"><thead><tr><th>Carga</th><th>Potência (kW)</th><th>Partida</th><th></th></tr></thead><tbody>' + l.map((c, i) => '<tr data-i="' + i + '"><td><input class="inp" data-c="nome" maxlength="60" aria-label="Nome da carga" value="' + esc(c.nome) + '"></td><td><input class="inp" type="number" min="0" step="0.5" data-c="kw" aria-label="Potência em kW" value="' + c.kw + '"></td><td><select class="inp" data-c="partida" aria-label="Tipo de partida">' + Object.entries(PART).map(([k, t]) => '<option value="' + k + '"' + (k === c.partida ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></td><td><button type="button" class="x no-print" data-rm="' + i + '" aria-label="Remover ' + esc(c.nome) + '">×</button></td></tr>').join('') + '</tbody></table>' : '<p class="hint">Lista vazia: vale o total informado ao lado.</p>';
+  }
+
   // ---------- desenho ----------
   function render() {
     R = BE.run(raw); const p = R.p, sz = R.size, nd = R.need, e = R.eff, plano = R.plano, fin = R.fin, n0 = plano.fleet[0].n;
@@ -72,10 +102,15 @@
     $$('[data-mod]').forEach(el => { el.hidden = el.dataset.mod !== p.modalidade; });
     $('#est-hint').textContent = HINT[p.estrategia];
     $$('[data-mer]').forEach(el => { el.hidden = el.dataset.mer !== p.mercado; });
-    $('[data-backup]').hidden = p.backup !== 'sim'; $('[data-sem-curva]').hidden = !!p.curva;
+    $$('[data-nec]').forEach(el => { el.hidden = el.dataset.nec !== p.necessidade; });
+    $$('#nec button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === p.necessidade));
+    $$('.bk button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === p.backup));
+    $$('[data-backup]').forEach(el => { el.hidden = p.backup !== 'sim'; });
+    $('#nec-hint').textContent = (p.necessidade === 'perfil' ? 'Pela curva de carga: ' : 'Pelos valores informados: ') + f(nd.eCiclo) + ' kWh por ciclo, até ' + f(nd.pReq) + ' kW.';
+    carga(p);
     $('#pl-ger-wrap').hidden = !p.planta.gerador; $('#pl-gert').value = p.planta.gerTensao; $('#pl-kva-rot').textContent = p.planta.gerTensao === 'mt' ? 'Transformador do gerador (kVA)' : 'Potência do gerador (kVA)';
     $('#curva-del').hidden = !p.curva;
-    $('#curva-info').textContent = p.curva ? (p.curva.nome || 'Curva importada') + ': ' + f(p.curva.dias) + ' dia(s) completo(s), pico de ' + f(Math.max(...p.curva.max)) + ' kW. O pico medido e a energia na ponta foram preenchidos a partir dela.' : 'Opcional. Memória de massa em passos de 5 a 60 minutos. Sem ela, o estudo usa um perfil industrial ilustrativo. O arquivo é lido no seu navegador.';
+    $('#curva-info').textContent = p.curva ? '✓ ' + (p.curva.nome || 'Medição importada') + ': ' + f(p.curva.dias) + ' dia(s) completo(s), pico de ' + f(Math.max(...p.curva.max)) + ' kW.' + (p.perfil === 'medida' ? '' : ' Está guardada, mas o estudo usa outro perfil.') : 'Nenhuma medição importada.';
 
     $('#kpis').innerHTML = [
       ['Unidades', f(n0) + (plano.unidades > n0 ? ' + ' + f(plano.unidades - n0) : ''), plano.unidades > n0 ? 'no início e em reposições' : f(p.eUnit) + ' kWh · ' + f(p.pUnit) + ' kW cada'],
@@ -89,11 +124,11 @@
     $('#warns').innerHTML = R.warns.concat(R.dia.warns).map(w => '<div class="warn">⚠ ' + esc(w) + '</div>').join('');
 
     // 2. dimensionamento
-    const first = p.estrategia === 'peak'
-      ? p.curva ? [['Potência exigida', 'maior pico da curva − limite', f(nd.pReq, 1) + ' kW'], ['Energia por ciclo', 'área da curva acima do limite', f(nd.eCiclo, 1) + ' kWh']] : [['Potência exigida', 'pico − limite', f(nd.pReq, 1) + ' kW'], ['Energia por ciclo', 'potência × duração × fator de forma', f(nd.eCiclo, 1) + ' kWh']]
+    const auto = p.necessidade === 'perfil', first = p.estrategia === 'peak'
+      ? auto ? [['Potência exigida', 'maior pico da curva − limite', f(nd.pReq, 1) + ' kW'], ['Energia por ciclo', 'área da curva acima do limite', f(nd.eCiclo, 1) + ' kWh']] : [['Potência exigida', 'pico − limite', f(nd.pReq, 1) + ' kW'], ['Energia por ciclo', 'potência × duração × fator de forma', f(nd.eCiclo, 1) + ' kWh']]
       : p.estrategia === 'diesel'
-        ? [['Energia por ciclo', 'potência do gerador × horas', f(nd.eCiclo, 1) + ' kWh'], ['Potência exigida', 'potência atendida pelo gerador', f(nd.pReq, 1) + ' kW']]
-        : [['Energia por ciclo', 'energia do período ÷ dias ÷ ciclos por dia', f(nd.eCiclo, 1) + ' kWh'], ['Potência exigida', 'energia por ciclo ÷ duração da ponta', f(nd.pReq, 1) + ' kW']];
+        ? [['Energia por ciclo', auto ? 'carga da curva atendida pelo gerador' : 'potência do gerador × horas', f(nd.eCiclo, 1) + ' kWh'], ['Potência exigida', 'potência atendida pelo gerador', f(nd.pReq, 1) + ' kW']]
+        : [['Energia por ciclo', auto ? f(p.cobertura) + ' % do consumo da curva na ponta' : 'energia do período ÷ dias ÷ ciclos por dia', f(nd.eCiclo, 1) + ' kWh'], ['Potência exigida', auto ? 'maior descarga para entregar essa energia na ponta' : 'energia por ciclo ÷ duração da ponta', f(nd.pReq, 1) + ' kW']];
     if (p.backup === 'sim') first.push(['Reserva para backup', 'cargas críticas × horas de reserva', f(nd.reserva, 1) + ' kWh']);
     const unit = sz.nE > 0 ? nd.eExig / sz.nE : 0;
     table($('#memoria'), first.concat([
@@ -110,8 +145,8 @@
     bars($('#ciclo'), [{ label: 'Recarga pela rede', value: c.cargaRede, text: f(c.cargaRede, 1) + ' kWh', cls: 'c-rede' }, { label: 'Entregue à carga', value: c.entregue, text: f(c.entregue, 1) + ' kWh', cls: 'c-bess' }, { label: 'Perdas no ciclo', value: c.perdas, text: f(c.perdas, 1) + ' kWh', cls: 'c-neg' }]);
 
     // 3. operação
-    const d = R.dia, hm = t => Math.floor(t) + 'h' + (t % 1 ? String(Math.round(t % 1 * 60)).padStart(2, '0') : ''), hrs = d.carga.map((_, i) => hm(i * d.dt));
-    $('#dia-hint').textContent = (p.curva ? (p.estrategia === 'peak' ? 'Dia de maior pico da curva importada.' : 'Dia útil médio da curva importada.') : 'Perfil de carga industrial ilustrativo, ajustado à demanda contratada.') + ' A descarga nunca passa do consumo do instante: energia armazenada da rede não pode ser injetada (REN ANEEL 1.191/2026).';
+    const d = R.dia, hrs = d.carga.map((_, i) => hm(i * d.dt));
+    $('#dia-hint').textContent = (p.perfil === 'medida' ? (p.estrategia === 'peak' ? 'Dia de maior pico da medição.' : 'Dia útil médio da medição.') : 'Dia típico: ' + (p.perfil === 'manual' ? 'curva ajustada por você' : BE.PERFIS[p.perfil].label.toLowerCase()) + ', pico de ' + f(p.picoMedido) + ' kW.') + ' A descarga nunca passa do consumo do instante: energia armazenada da rede não pode ser injetada (REN ANEEL 1.191/2026).';
     chart($('#ch-dia'), { title: 'Dia típico', unit: 'kW', w: 1180, h: 320, labels: hrs, tipLabel: l => l + ' às ' + hm((hrs.indexOf(l) + 1) * d.dt), fmt: v => f(v, 0) + ' kW',
       band: p.estrategia === 'peak' ? null : i => BE.inWin(i * d.dt, p.pontaIni, p.pontaDur),
       series: [{ name: 'BESS (+ descarga, − recarga)', data: d.bess, kind: 'bar', cls: 'c-bess' }, { name: 'Carga', data: d.carga, kind: 'dash', cls: 'c-carga' }, { name: 'Rede com BESS', data: d.rede, kind: 'line', cls: 'c-rede' }] });
@@ -119,8 +154,10 @@
     $('#dia-facts').innerHTML = [['Pico da rede', f(d.picoAntes) + ' → ' + f(d.picoDepois) + ' kW'], ['Maior descarga', f(Math.max(...d.bess), 0) + ' kW'], ['Potência de recarga', f(rec) + ' kW'], ['Uso dos transformadores', pct(d.usoTrafo, 0)],
       ['Duração da descarga', f(c.horasDescarga, 1) + ' h']].map(([l, v]) => '<div><small>' + l + '</small><strong>' + v + '</strong></div>').join('');
 
-    const il = R.ilha, hr = x => (x == null ? '—' : f(x, 1) + ' h'); $('#ilha').hidden = !il.ativo;
-    if (il.ativo) $('#ilha-facts').innerHTML = [['Cargas críticas', f(p.potCritica) + ' kW'], ['Reserva garantida', f(p.autonomia, 1) + ' h'], ['Autonomia com a bateria cheia', hr(il.autonomiaCheia)], ['Autonomia logo após a descarga diária', hr(il.autonomiaPosCiclo)], ['Unidades em paralelo na cabine', f(il.porCabine)]]
+    table($('#checks'), R.checks.map(x => ['<span class="st ' + (x.ok == null ? 'na' : x.ok ? 'ok' : 'no') + '">' + (x.ok == null ? 'Não se aplica' : x.ok ? '✓ Atende' : '! Rever') + '</span>', esc(x.nome), esc(x.valor)]), ['Situação', 'O que foi conferido', 'Valor']);
+    const il = R.ilha, hr = x => (x == null ? '—' : f(x, 1) + ' h');
+    $('#bk-hint').textContent = p.backup === 'sim' ? (p.planta.topologia === 'atual' ? 'A topologia escolhida no diagrama é a situação atual, sem BESS: não há backup nela.' : 'O diagrama ganha uma cabine de transferência e uma barra crítica: só o que estiver ligado nela continua funcionando.' + (p.autonomia ? '' : ' Com 0 horas garantidas, uma falta logo depois da descarga diária encontra a bateria vazia.')) : 'O BESS entra direto no quadro geral e desliga quando falta rede. O diagrama fica sem cabine de transferência.';
+    $('#ilha-facts').innerHTML = !il.ativo ? '' : [['Autonomia com a bateria cheia', hr(il.autonomiaCheia)], ['Autonomia logo após a descarga diária', hr(il.autonomiaPosCiclo)], ['Potência disponível sem rede', f(il.pBess) + ' kW']]
       .map(([l, v]) => '<div><small>' + l + '</small><strong>' + v + '</strong></div>').join('');
 
     // 4. eficiência
@@ -165,8 +202,10 @@
     table($('#fin-flow'), fin.linhas.map(l => [f(l.ano), brl(l.economia), brl(-l.opex), brl(-l.capex), brl(l.fluxo), brl(l.acumulado)]), ['Ano', 'Economia', 'Operação', 'Investimento', 'Fluxo', 'Acumulado']);
 
     // 9. diagrama
-    const dg = BD.draw({ ...p.planta, n: n0, pUnit: p.pUnit, backup: p.backup, potCritica: p.potCritica }, { titulo: BD.TOPO[p.planta.topologia][0],
-      subtitulo: [p.nome || 'Estudo', p.planta.topologia === 'atual' ? '' : f(n0) + ' BESS de ' + f(p.pUnit) + ' kW / ' + f(p.eUnit) + ' kWh', p.modelo].filter(Boolean).join(' · ') });
+    const alvo = { ...p.planta, n: n0, pUnit: p.pUnit, backup: p.backup, potCritica: p.potCritica }, op = { titulo: BD.titulo(alvo),
+      subtitulo: [p.nome || 'Estudo', p.planta.topologia === 'atual' ? '' : f(n0) + ' BESS de ' + f(p.pUnit) + ' kW / ' + f(p.eUnit) + ' kWh', p.modelo].filter(Boolean).join(' · ') };
+    const dg = BD.draw(alvo, { ...op, tema: 'tela' }); papel = () => BD.draw(alvo, op);
+    $('#diagram').style.setProperty('--dg-w', Math.round(dg.w * 0.8) + 'px');
     $('#diagram').innerHTML = dg.svg; $('#diag-desc').textContent = dg.descricao;
     $('#diag-notes').innerHTML = dg.notes.map(x => '<li>' + esc(x) + '</li>').join('');
   }
@@ -175,14 +214,15 @@
   function fill() {   // escreve o estado nos campos (na carga, ao recomeçar e ao abrir um estudo)
     const p = BE.clean(raw);
     $$('[data-k]').forEach(el => { el.value = p[el.dataset.k]; });
-    $('#pl-trafos').value = p.planta.trafos.join(', '); $('#pl-ger').checked = p.planta.gerador; $('#pl-kva').value = p.planta.kvaGerador; $('#pl-fv').value = p.planta.fv || 0; $('#curva').value = '';
+    $('#pl-trafos').value = p.planta.trafos.join(', '); $('#pl-ger').checked = p.planta.gerador; $('#pl-kva').value = p.planta.kvaGerador; $('#pl-fv').value = p.planta.fv || 0; $('#curva').value = ''; $('#crit-lista').dataset.n = ''; criticas();
   }
   const planta = () => (raw.planta = raw.planta && typeof raw.planta === 'object' ? raw.planta : {});
   let timer;
   const changed = () => { save(); clearTimeout(timer); timer = setTimeout(render, 60); };
 
   // ---------- diagrama: exportação ----------
-  const svgText = () => { const n = $('#diagram svg').cloneNode(true), vb = n.viewBox.baseVal; n.setAttribute('width', vb.width * 2); n.setAttribute('height', vb.height * 2); return new XMLSerializer().serializeToString(n); };
+  // os arquivos saem na versão clara, para relatório, slide e impressão
+  const svgText = () => { const d = papel(); return d.svg.replace('<svg ', '<svg width="' + d.w * 2 + '" height="' + d.h * 2 + '" '); };
   function png() {
     return new Promise((ok, no) => {
       const img = new Image(), url = URL.createObjectURL(new Blob([svgText()], { type: 'image/svg+xml' }));
@@ -190,9 +230,9 @@
       img.onerror = no; img.src = url;
     });
   }
-  function dl(blob, ext) {
+  function dl(blob, ext, nome) {
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
-    a.download = ((raw.nome || 'diagrama-bess') + '-' + BE.clean(raw).planta.topologia).replace(/[\\/:*?"<>|]+/g, '').trim() + '.' + ext; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    a.download = nome ? nome + '.' + ext : ((raw.nome || 'diagrama-bess') + '-' + BE.clean(raw).planta.topologia).replace(/[\\/:*?"<>|]+/g, '').trim() + '.' + ext; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   }
 
   // ---------- estudos salvos (Supabase, tabela bes_simulations) ----------
@@ -210,24 +250,49 @@
   }
 
   async function init() {
+    $('#horas').innerHTML = Array.from({ length: 24 }, (_, h) => '<label>' + h + 'h<input class="inp" type="number" min="0" step="any" data-h="' + h + '"></label>').join('');
+    $('#crit-add').innerHTML = TIPICAS.map((t, i) => '<button type="button" data-t="' + i + '">+ ' + t[0] + '</button>').join('') + '<button type="button" data-t="-1">+ Outra carga</button>';
     raw = load(); fill(); render();
     document.addEventListener('input', e => {
       const el = e.target;
-      if (el.dataset.k) { raw[el.dataset.k] = el.type === 'number' ? (el.value === '' ? null : +el.value) : el.value; changed(); }
+      if (el.dataset.k) { raw.necessidade = R.p.necessidade; raw[el.dataset.k] = el.type === 'number' ? (el.value === '' ? null : +el.value) : el.value; changed(); }
+      else if (el.dataset.h) { if (el.value !== '') { const h = R.carga.horas.slice(); h[+el.dataset.h] = Math.max(+el.value || 0, 0); raw.horas = h; raw.perfil = 'manual'; changed(); } }
+      else if (el.dataset.c) { const l = BE.clean(raw).criticas, i = +el.closest('[data-i]').dataset.i; l[i][el.dataset.c] = el.dataset.c === 'kw' ? +el.value : el.value; raw.criticas = l; criticas(); changed(); }
       else if (el.id === 'pl-trafos') { planta().trafos = el.value.split(/[;,\s]+/).map(s => parseFloat(s.replace(',', '.'))).filter(v => v > 0); changed(); }
       else if (el.id === 'pl-ger') { planta().gerador = el.checked; changed(); }
       else if (el.id === 'pl-gert') { planta().gerTensao = el.value; changed(); }
       else if (el.id === 'pl-fv') { planta().fv = +el.value; changed(); }
       else if (el.id === 'pl-kva') { planta().kvaGerador = +el.value; changed(); }
     });
-    [['#est', 'estrategia'], ['#plano', 'plano']].forEach(([sel, k]) => $(sel).addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (b) { raw[k] = b.dataset.v; changed(); } }));
+    $('#perfis').addEventListener('click', e => { const b = e.target.closest('[data-p]'); if (!b) return; if (!BE.PERFIS[b.dataset.p]) raw.perfil = b.dataset.p; else { raw.picoMedido = Math.round(R.p.picoMedido); raw.perfil = b.dataset.p; } save(); fill(); render(); });
+    $('#horas').addEventListener('paste', e => {
+      const v = e.clipboardData.getData('text').trim().split(/[\r\n\t;]+/).map(t => parseFloat(t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : t)); if (v.length < 2) return;
+      e.preventDefault(); const h = R.carga.horas.slice(), i0 = +e.target.dataset.h || 0; v.forEach((x, i) => { if (isFinite(x) && i0 + i < 24) h[i0 + i] = Math.max(x, 0); });
+      e.target.blur(); raw.horas = h; raw.perfil = 'manual'; save(); fill(); render();
+    });
+    $('#crit-add').addEventListener('click', e => { const b = e.target.closest('[data-t]'); if (!b) return; const t = TIPICAS[+b.dataset.t] || ['Nova carga', 0, 'nao'], l = BE.clean(raw).criticas; if (l.length >= 20) return toast('A lista aceita até 20 cargas.'); raw.criticas = l.concat({ nome: t[0], kw: t[1], partida: t[2] }); save(); criticas(); render(); });
+    $('#crit-lista').addEventListener('click', e => { const b = e.target.closest('[data-rm]'); if (!b) return; raw.criticas = BE.clean(raw).criticas.filter((_, i) => i !== +b.dataset.rm); save(); criticas(); render(); });
+    $('#curva-modelo').addEventListener('click', () => {   // uma semana do perfil atual, no formato que o importador lê
+      const h = R.carga.horas, z = v => String(v).padStart(2, '0'); let t = '\uFEFFData;Hora;Demanda (kW)\r\n';
+      for (let d = 1; d <= 7; d++) for (let q = 0; q < 96; q++) t += z(d) + '/11/2026;' + z(q >> 2) + ':' + z(q % 4 * 15) + ';' + h[q >> 2].toFixed(1).replace('.', ',') + '\r\n';
+      dl(new Blob([t], { type: 'text/csv' }), 'csv', 'modelo-curva-de-carga');
+    });
+    $$('.bk').forEach(el => el.addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (b) { raw.backup = b.dataset.v; changed(); } }));
+    [['#est', 'estrategia'], ['#nec', 'necessidade'], ['#plano', 'plano']].forEach(([sel, k]) => $(sel).addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (!b) return;
+      if (b.dataset.v === 'manual' && R.p.necessidade !== 'manual') {   // começa pelos valores que a curva calculou
+        const p = R.p, nd = R.need, h = nd.pReq > 0 ? nd.eCiclo / nd.pReq : 0;
+        if (p.estrategia === 'shift') raw.energiaPeriodo = Math.round(nd.eCiclo * p.dias * p.ciclosDia);
+        if (p.estrategia === 'peak' && h) { raw.duracaoPico = Math.max(Math.round(h * 4) / 4, 0.25); raw.fatorForma = 1; }
+        raw[k] = 'manual'; save(); fill(); render(); return;
+      }
+      raw[k] = b.dataset.v; changed(); }));
     $('#topo').addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (b) { planta().topologia = b.dataset.v; changed(); } });
     $('#curva').addEventListener('change', async e => {
       const arq = e.target.files[0]; if (!arq) return;
-      try { raw.curva = BE.parseCurve(await arq.text(), arq.name); Object.assign(raw, BE.fromCurve(raw.curva, BE.clean(raw))); save(); fill(); render(); toast('Curva importada.'); }
+      try { raw.curva = BE.parseCurve(await arq.text(), arq.name); raw.perfil = 'medida'; raw.necessidade = 'perfil'; save(); fill(); render(); toast('Medição importada. O estudo já usa essa curva.'); }
       catch (err) { e.target.value = ''; toast(err.message); }
     });
-    $('#curva-del').addEventListener('click', () => { delete raw.curva; save(); fill(); render(); });
+    $('#curva-del').addEventListener('click', () => { delete raw.curva; if (raw.perfil === 'medida') delete raw.perfil; save(); fill(); render(); });
     $('#reset').addEventListener('click', () => { if (confirm('Descartar as premissas atuais e voltar ao exemplo inicial?')) { raw = {}; save(); fill(); render(); } });
     $('#print').addEventListener('click', () => { $$('details').forEach(d => { d.open = true; }); window.print(); });
     $('#dg-png').addEventListener('click', () => png().then(b => dl(b, 'png')).catch(() => toast('Não consegui gerar a imagem.')));
