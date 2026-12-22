@@ -23,6 +23,8 @@ Valem as diretrizes globais do Allan Workbench (HTML, CSS e JS puros; tema escur
 
 - Paleta fixa de papel (fundo branco): o diagrama vai para relatório e slide.
 - Cor por entidade: rede bege, BESS e transferência azul, EMS roxo, gerador vermelho, transformador verde.
+- O EMS é controle, não carga: bloco ao lado do caminho da energia, com borda e ligações pontilhadas.
+- `BD.pdf(svg)` converte o SVG em PDF vetorial e só entende os elementos que `BD.draw` emite. Elemento novo no desenho precisa de suporte ali.
 - Distribuição em baixa tensão: unidades repartidas na proporção da potência dos transformadores (maiores restos).
 - Sempre com a nota de que proteções, seccionamentos e cabeamento não estão representados.
 

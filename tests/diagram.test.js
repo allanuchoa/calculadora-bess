@@ -30,4 +30,22 @@ assert.ok(!BD.draw({ ...base, gerador: false, topologia: 'mt' }).svg.includes('C
 assert.ok(!BD.draw({ ...base, n: 0, topologia: 'bt' }).svg.includes('BESS'));
 assert.ok(!/NaN/.test(BD.draw({ gerador: false, trafos: [500], n: 1, pUnit: 125, topologia: 'serie' }).svg));
 
+// EMS é controle: borda pontilhada em todas as topologias e, no distribuído, à esquerda do barramento e acima das pontas das cargas
+for (const gerador of [true, false]) for (const t of ['mt', 'serie', 'bt']) {
+  const m = BD.draw({ ...base, gerador, topologia: t }).svg.match(/<rect x="([\d.]+)"[^>]*stroke-dasharray="5 4"\/><text[^>]*>EMS</);
+  assert.ok(m, t + ' EMS pontilhado'); if (t === 'bt') assert.ok(+m[1] + 72 < 120, 'EMS ao lado');
+}
+// textos longos quebram, sem perder palavra
+const longo = 'Estudo de armazenamento da unidade industrial de nome muito comprido '.repeat(3).trim(), linhas = BD.wrap(longo, 11, 400);
+assert.ok(linhas.length > 1); assert.strictEqual(linhas.join(' '), longo);
+assert.strictEqual(BD.wrap('W'.repeat(200), 11, 400).join(''), 'W'.repeat(200));
+assert.ok(BD.draw({ ...base, gerador: false, topologia: 'atual' }).svg.includes('representados.</text>'));
+// PDF vetorial: sem imagem, com todos os textos e com a tabela de objetos apontando para os lugares certos
+const svg = BD.draw({ ...base, topologia: 'bt' }, { titulo: 'Ação (1) \\ <x>' }).svg, pdf = Buffer.from(BD.pdf(svg)).toString('latin1');
+assert.ok(!/NaN|undefined|\/Image/.test(pdf)); assert.ok(pdf.includes('(Ação \\(1\\) \\\\ <x>) Tj'));
+assert.strictEqual((pdf.match(/ Tj ET/g) || []).length, (svg.match(/<text/g) || []).length);
+assert.strictEqual((pdf.match(/ Q\n/g) || []).length, (svg.match(/<(rect|circle|path)/g) || []).length);
+[...pdf.matchAll(/^(\d{10}) 00000 n/gm)].forEach((m, i) => assert.ok(pdf.slice(+m[1]).startsWith((i + 1) + ' 0 obj')));
+assert.ok(pdf.slice(+pdf.match(/startxref\n(\d+)/)[1]).startsWith('xref'));
+
 console.log('diagram.test.js: OK');
