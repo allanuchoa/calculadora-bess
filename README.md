@@ -7,15 +7,15 @@ de energia em baterias. Neutra quanto a marca e modelo; o nome do equipamento é
 
 | Etapa | O que responde |
 |---|---|
-| Premissas | Estratégia (deslocar a ponta, cortar o pico, substituir diesel), tarifas e equipamento |
+| Premissas | Estratégia (deslocar a ponta, cortar o pico, substituir diesel), mercado cativo ou livre, tarifas, equipamento, backup e curva de carga medida (CSV) |
 | Dimensionamento | Quantas unidades, limitadas por energia ou por potência, com memória de cálculo |
-| Operação diária | O que a rede enxerga em um dia típico e se a recarga cabe na demanda contratada |
+| Operação diária | O que a rede enxerga em um dia típico se a recarga cabe na demanda e nos transformadores, e a autonomia quando falta rede |
 | Eficiência | Cadeia de perdas da bateria ao ponto de conexão |
 | Vida útil | Capacidade ano a ano, fim de vida e quando a entrega cai abaixo do exigido |
 | Reposição de capacidade | Comprar a mais no início ou acrescentar unidades ao longo dos anos |
 | Diesel × BESS | Custo e emissão do gerador contra o BESS |
-| Retorno financeiro | Retorno simples e descontado, valor presente líquido, taxa interna e custo nivelado |
-| Diagrama de implantação | Unifilar simplificado gerado a partir da planta, em quatro topologias |
+| Retorno financeiro | Retorno simples e descontado, valor presente líquido, taxa interna, custo nivelado e sensibilidade às premissas |
+| Diagrama de implantação | Unifilar simplificado gerado a partir da planta, em quatro topologias. O padrão é a conexão em baixa tensão com cabine de transferência e barra crítica |
 
 Relatório em PDF pela impressão do navegador. Estudos salvos por usuário em `bes_simulations`.
 

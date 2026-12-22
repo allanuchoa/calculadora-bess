@@ -57,7 +57,7 @@ d.rede.forEach((v, h) => near(v, d.carga[h] - d.bess[h], 1e-9));
 assert.ok([18, 19, 20].every(h => d.bess[h] > 0) && d.bess[21] === 0);
 
 // ---------- augmentation ----------
-const big = BE.run({ energiaPeriodo: 22 * 2000, pontaDur: 3 });
+const big = BE.run({ energiaPeriodo: 22 * 2000, pontaDur: 3, demandaContratada: 2000 });
 const A = big.planos.bol, B = big.planos.aug, tol = 0.96;
 assert.ok(A.rows.every(r => r.cobertura >= tol - 1e-9), 'compra única cobre todo o horizonte');
 assert.ok(B.rows.every(r => r.cobertura >= tol - 1e-9), 'reposição mantém a cobertura');
@@ -65,7 +65,7 @@ assert.ok(B.fleet.length > 1 && B.fleet[0].n < A.fleet[0].n, 'reposição começ
 assert.ok(B.fleet.every((c, i) => !i || c.ano > B.fleet[i - 1].ano));
 assert.strictEqual(B.unidades, B.fleet.reduce((s, c) => s + c.n, 0));
 // com folga larga e horizonte curto não há reposição
-assert.strictEqual(BE.run({ energiaPeriodo: 22 * 2000, horizonte: 1, tolerancia: 30 }).planos.aug.fleet.length, 1);
+assert.strictEqual(BE.run({ energiaPeriodo: 22 * 2000, horizonte: 1, tolerancia: 30, demandaContratada: 2000 }).planos.aug.fleet.length, 1);
 
 // ---------- financeiro ----------
 const F = big.fin;
@@ -91,7 +91,40 @@ assert.ok(D.co2Diesel > D.co2Bess);
 // ---------- entrada suja não derruba ----------
 const dirty = BE.clean({ estrategia: 'x', dod: 500, dias: 'abc', energiaPeriodo: '', planta: { trafos: ['a', -1], topologia: 'zzz' }, nome: 5 });
 assert.strictEqual(dirty.estrategia, 'shift'); assert.strictEqual(dirty.dod, 100); assert.strictEqual(dirty.dias, 22); assert.strictEqual(dirty.energiaPeriodo, 4620);
-assert.deepStrictEqual(dirty.planta.trafos, [300, 300, 300]); assert.strictEqual(dirty.planta.topologia, 'bt');
+assert.deepStrictEqual(dirty.planta.trafos, [750]); assert.strictEqual(dirty.planta.topologia, 'bt');
 assert.doesNotThrow(() => BE.run({ energiaPeriodo: 0, eUnit: 0, pUnit: 0 }));
+
+// ---------- sem injeção: a descarga nunca passa do consumo do instante ----------
+for (const estrategia of ['shift', 'peak', 'diesel']) for (const demandaContratada of [30, 200, 1000]) BE.run({ estrategia, demandaContratada, energiaPeriodo: 22 * 1500 }).dia.rede.forEach(v => assert.ok(v >= -1e-9, estrategia));
+const peq = BE.run({ demandaContratada: 60 });
+assert.ok(peq.dia.entregue < peq.need.eCiclo && peq.dia.warns.some(w => /1\.191/.test(w)) && peq.fin.economiaAno1 < BE.run({}).fin.economiaAno1);
+
+// ---------- corte de pico: economia e gráfico contam a mesma história ----------
+const pk = BE.run({ estrategia: 'peak', horizonte: 2 });
+near(pk.dia.picoAntes, 560); near(pk.dia.picoAntes - pk.dia.picoDepois, pk.dia.corte, 1e-6); near(pk.dia.corte, 90, 1e-6);
+const curto = BE.run({ estrategia: 'peak', limite: 300 });   // 260 kW pedidos, 250 kW instalados
+near(curto.dia.corte, 250, 1e-3); near(curto.plano.rows[0].corte, 250, 1e-3);
+
+// ---------- topologia, mercado, backup ----------
+near(BE.run({ planta: { topologia: 'mt' } }).eff.rte / BE.run({}).eff.rte, 0.99 ** 2, 1e-9);
+assert.ok(BE.run({ planta: { topologia: 'serie' } }).perdaSerie > 0 && BE.run({}).perdaSerie === 0);
+near(BE.run({ mercado: 'acl' }).p.tPonta, 1.90); near(BE.run({ mercado: 'acl' }).p.tFora, 0.44);
+assert.ok(BE.run({ modalidade: 'azul' }).fin.economiaAno1 > BE.run({}).fin.economiaAno1);
+const rs = BE.run({ autonomia: 4 }); near(rs.need.eExig, 210 + 200); assert.ok(rs.ilha.autonomiaPosCiclo >= 4 * 0.96);
+assert.strictEqual(BE.run({ backup: 'nao', potCritica: 9999 }).size.n, 1);
+assert.ok(BE.run({ potCritica: 1500 }).warns.some(w => /paralelo/.test(w)));
+assert.strictEqual(BE.clean({ planta: { trafos: [300, 300] } }).planta.gerTensao, 'mt'); assert.strictEqual(BE.clean({}).planta.gerTensao, 'bt');
+assert.ok(BE.run({ planta: { trafos: [300] } }).dia.warns.some(w => /kVA/.test(w)));
+BE.run({}).sens.forEach(s => assert.ok(isFinite(s.baixo) && isFinite(s.alto)));
+
+// ---------- curva medida ----------
+const csv = (passo, val, cab) => { let o = cab + '\n'; for (let d = 2; d <= 8; d++) for (let m = 0; m < 1440; m += passo) o += `${String(d).padStart(2, '0')}/11/2026;${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')};${val(d, m)}\n`; return o; };
+const cv = BE.parseCurve(csv(15, (d, m) => (d === 4 && m >= 840 && m < 900 ? '1.250,5' : '400,0'), 'Data;Hora;Demanda ativa (kW)'), 'x.csv');
+assert.strictEqual(cv.dias, 7); near(Math.max(...cv.max), 1250.5); near(cv.tip[0], 400); assert.deepStrictEqual(cv.max.map((v, i) => (v > 400 ? i : -1)).filter(i => i >= 0), [56, 57, 58, 59]);
+near(BE.fromCurve(cv, BE.clean({})).energiaPeriodo, 400 * 3 * 22); 
+near(BE.parseCurve(csv(15, () => '100', 'Data;Hora;Consumo kWh')).tip[0], 400);     // kWh por intervalo vira kW
+near(BE.parseCurve(csv(60, () => '100', 'Data;Hora;kW')).tip[95], 100);
+const rc = BE.run({ estrategia: 'peak', limite: 1150, curva: cv }); near(rc.need.pReq, 100.5); near(rc.need.eCiclo, 100.5); near(rc.dia.picoDepois, 1150, 1e-3);
+assert.throws(() => BE.parseCurve('a;b\n1;2')); assert.strictEqual(BE.clean({ curva: { tip: [1], max: 'x' } }).curva, null);
 
 console.log('engine.test.js: OK');
