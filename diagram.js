@@ -1,5 +1,5 @@
 // Gerador de diagramas unifilares simplificados de implantação do BESS. Puro: devolve SVG como texto.
-// Entrada: planta {topologia, gerador, kvaGerador, trafos:[kVA], n, pUnit}. Exporta BD (navegador e Node).
+// Entrada: planta {topologia, gerador, gerTensao, kvaGerador, trafos:[kVA], fv, n, pUnit, backup, potCritica}. Exporta BD (navegador e Node).
 // Estudo de arquitetura: proteções, seccionamentos e cabeamento não são representados.
 (function (root) {
   'use strict';
@@ -27,16 +27,18 @@
     return cur ? out.concat(cur) : out;
   }
 
-  // paleta fixa de papel: o diagrama vai para relatório e slide
-  const C = { ink: '#1c1c1a', sub: '#6b6a65', line: '#1c1c1a', frame: '#dedcd4',
-    rede: ['#efece4', '#cfcabb', '#3a3934'], bess: ['#dcebfa', '#8fb8e8', '#1d4f8f'], ems: ['#ece6fb', '#b9a8ee', '#4a3aa7'], ger: ['#fbe5df', '#eaa493', '#a33b22'],
-    trafo: '#16835d', com: '#8a7fd6' };
+  // Papéis de cor, não cores soltas: na tela usam os tokens do app; nos arquivos, uma versão clara para relatório e impressão.
+  // Um só destaque (o EMS e a comunicação), para separar controle de energia.
+  const TEMA = {
+    tela: { ink: 'var(--color-ink)', sub: 'var(--color-body)', edge: 'var(--dg-edge)', surf: 'var(--color-canvas)', bg: 'var(--color-canvas-soft)', band: 'var(--dg-band)', frame: 'var(--color-hairline)', acc: 'var(--color-primary)', ems: 'var(--dg-ems)' },
+    papel: { ink: '#1c1c1a', sub: '#5f5e59', edge: '#9b9a94', surf: '#ffffff', bg: '#ffffff', band: '#f1f0ec', frame: '#dedcd4', acc: '#0a7d55', ems: '#e6f4ee' }
+  };
 
   const TOPO = {
     atual: ['Situação atual', 'Topologia existente, sem armazenamento.'],
     mt: ['Acoplamento centralizado em média tensão', 'Os BESS são agrupados em uma cabine de transferência e conectados por transformador elevador dedicado ao alimentador, entre a medição e o barramento. O religador, logo após a medição, é o ponto de conexão e secciona a instalação em relação à rede.'],
     serie: ['Acoplamento em série com transferência em baixa tensão', 'A alimentação passa por dois transformadores em série, um abaixador e um elevador. No barramento de baixa tensão entre eles fica a cabine de transferência, onde os BESS se conectam.'],
-    bt: ['Acoplamento distribuído em baixa tensão', 'Cada transformador de distribuição alimenta uma cabine de transferência própria, à qual se conectam os BESS e da qual partem as cargas de baixa tensão.']
+    bt: ['Acoplamento distribuído em baixa tensão', 'O BESS se conecta em baixa tensão, depois do transformador. Com backup, uma cabine de transferência separa as cargas críticas, que continuam ligadas quando falta rede. Sem backup, o BESS entra direto no quadro geral.']
   };
 
   // reparte n unidades entre os transformadores na proporção da potência (maiores restos)
@@ -48,116 +50,176 @@
   }
 
   function plan(pl) {
-    const n = Math.max(0, Math.round(pl.n || 0)), pU = pl.pUnit || 0, kw = n * pU, t = pl.topologia, notes = [];
-    const alloc = t === 'bt' && n > 0 ? distribute(n, pl.trafos) : pl.trafos.map(() => 0);
-    const out = { n, kw, alloc, ct: ctKw(kw), trBess: stdKva(kw * 1.1), notes };
+    const n = Math.max(0, Math.round(pl.n || 0)), pU = pl.pUnit || 0, kw = n * pU, t = pl.topologia, notes = [], kvas = pl.trafos, tot = kvas.reduce((s, v) => s + v, 0);
+    const backup = pl.backup !== 'nao', gerMt = !!pl.gerador && pl.gerTensao === 'mt', gerBt = !!pl.gerador && !gerMt;
+    const alloc = t === 'bt' && n > 0 ? distribute(n, kvas) : kvas.map(() => 0), fv = kvas.map(k => (pl.fv || 0) * k / tot);
+    // a cabine conduz as cargas críticas mais a recarga, ou a exportação do BESS e da geração solar para o quadro geral
+    const atend = kvas.reduce((s, k, i) => s + (alloc[i] ? k : 0), 0), crit = kvas.map((k, i) => (alloc[i] && backup ? (pl.potCritica || 0) * k / atend : 0));
+    const cab = kvas.map((_, i) => (alloc[i] && backup ? ctKw(alloc[i] * pU + Math.max(crit[i], fv[i])) : 0));
+    const out = { n, kw, alloc, fv, crit, cab, backup, gerMt, gerBt, ct: ctKw(t === 'serie' ? Math.max(kw, tot * 0.92) : kw), trBess: stdKva(kw * 1.1), notes };
+    if (gerMt) notes.push('Gerador ligado em média tensão, por transformador elevador: faz sentido com geração central e vários transformadores. Com um só transformador, prefira o gerador em baixa tensão.');
+    if (gerBt && kvas.length > 1) notes.push('Um gerador em baixa tensão por transformador.');
     if (t === 'atual' || !n) return out;
     if (t === 'bt') {
-      alloc.forEach((k, i) => { const load = k * pU; if (k && load > pl.trafos[i]) notes.push(`TR-${i + 1}: ${k} BESS somam ${f(load)} kW, acima dos ${f(pl.trafos[i])} kVA do transformador.`); });
+      alloc.forEach((k, i) => { const load = k * pU; if (k && load > kvas[i]) notes.push(`TR-${i + 1}: ${k} BESS somam ${f(load)} kW, acima dos ${f(kvas[i])} kVA do transformador.`); });
       const sem = alloc.filter(k => !k).length;
       if (sem) notes.push(`${sem} transformador(es) ficam sem BESS: há menos unidades que transformadores.`);
-      notes.push('Exige uma cabine de transferência por transformador atendido e coordenação de todas elas pelo EMS.');
+      if (backup) notes.push('A cabine conduz as cargas críticas mais a recarga do BESS, e não só a potência do BESS.', 'Só as cargas ligadas à barra crítica continuam alimentadas sem rede.');
+      else notes.push('Sem backup, o BESS desliga quando falta rede.');
+      if (backup && kvas.length > 1) notes.push('Exige uma cabine de transferência por transformador atendido e coordenação de todas elas pelo EMS.');
     } else {
-      notes.push(`Transformador dedicado de ${f(out.trBess)} kVA para ${f(kw)} kW de BESS (folga de 10%).`);
-      notes.push(`Cabine de transferência de ${f(out.ct)} kW.`);
-      if (t === 'mt') notes.push(pl.gerador ? 'Com a chave de transferência na posição gerador, o BESS fica fora do circuito das cargas.' : 'O BESS atua sobre toda a instalação a partir do ponto de conexão.');
+      notes.push(`Transformador${t === 'mt' ? ' dedicado de ' + f(out.trBess) + ' kVA para ' + f(kw) + ' kW de BESS (folga de 10%)' : 'es em série dimensionados para toda a instalação'}.`);
+      if (backup) notes.push(`Cabine de transferência de ${f(out.ct)} kW.`); else notes.push('Sem backup, o BESS desliga quando falta rede.');
+      if (t === 'mt') notes.push(gerMt ? 'Com a chave de transferência na posição gerador, o BESS fica fora do circuito das cargas.' : 'O BESS atua sobre toda a instalação a partir do ponto de conexão.');
       if (t === 'serie') notes.push('Toda a energia da instalação passa pelos dois transformadores em série: há perda permanente, mesmo com o BESS parado.');
     }
     return out;
   }
 
+  // o que o diagrama mostra, em uma frase
+  function titulo(pl) {
+    const bk = pl.backup !== 'nao', gerMt = pl.gerador && pl.gerTensao === 'mt';
+    return { atual: 'Situação atual, sem armazenamento', mt: 'O BESS se conecta em média tensão, por transformador próprio', serie: 'Toda a instalação passa pelo ponto do BESS, entre dois transformadores',
+      bt: !bk ? 'O BESS entra em baixa tensão, direto no quadro geral' : gerMt ? 'O BESS transfere em baixa tensão; o gerador, em média tensão' : 'Toda a transferência acontece em baixa tensão, depois do transformador' }[pl.topologia];
+  }
+
   function draw(pl, opt) {
     opt = opt || {};
-    const t = TOPO[pl.topologia] ? pl.topologia : 'atual', P = plan({ ...pl, topologia: t }), nT = pl.trafos.length, has = P.n > 0 && t !== 'atual';
-    const colW = t === 'bt' && has ? 104 : 92, busW = Math.max(nT * colW, 240);
-    const padL = has && t !== 'bt' ? 330 : 120, padR = pl.gerador ? 250 : 120, W = padL + busW + padR, cx = padL + busW / 2, x0 = padL;
-    const tit = opt.titulo ? wrap(opt.titulo, 15, W - 48, true) : [], sub = opt.titulo && opt.subtitulo ? wrap(opt.subtitulo, 11, W - 48) : [];
-    let o = '', y = opt.titulo ? 64 + (tit.length - 1) * 18 + Math.max(0, sub.length - 1) * 14 : 24;
-    const L = (x1, y1, x2, y2, extra) => `<path d="M${x1} ${y1}L${x2} ${y2}" stroke="${C.line}" stroke-width="1.6" fill="none"${extra || ''}/>`;
-    const poly = (pts, dash) => `<path d="M${pts.map(p => p.join(' ')).join('L')}" stroke="${dash ? C.com : C.line}" stroke-width="${dash ? 1.2 : 1.6}" fill="none"${dash ? ' stroke-dasharray="5 4"' : ''}/>`;
-    const tx = (x, yy, s, o2) => { o2 = o2 || {}; return `<text x="${x}" y="${yy}" font-size="${o2.z || 11}" fill="${o2.c || C.ink}" text-anchor="${o2.a || 'middle'}" font-weight="${o2.w || 400}">${esc(s)}</text>`; };
-    const box = (x, yy, w, h, a, b, col, dash) => `<rect x="${x - w / 2}" y="${yy}" width="${w}" height="${h}" rx="5" fill="${col[0]}" stroke="${dash ? C.com : col[1]}" stroke-width="1.2"${dash ? ' stroke-dasharray="5 4"' : ''}/>` +
-      tx(x, yy + (b ? h / 2 - 2 : h / 2 + 4), a, { w: 600, c: col[2], z: 11 }) + (b ? tx(x, yy + h / 2 + 11, b, { c: col[2], z: 9.5 }) : '');
-    const trafo = (x, yy, horiz) => { const d = 6; return horiz
-      ? `<circle cx="${x - d}" cy="${yy}" r="10" fill="#fff" stroke="${C.trafo}" stroke-width="1.6"/><circle cx="${x + d}" cy="${yy}" r="10" fill="none" stroke="${C.trafo}" stroke-width="1.6"/>`
-      : `<circle cx="${x}" cy="${yy - d}" r="10" fill="#fff" stroke="${C.trafo}" stroke-width="1.6"/><circle cx="${x}" cy="${yy + d}" r="10" fill="none" stroke="${C.trafo}" stroke-width="1.6"/>`; };
-    const node = (x, yy) => `<circle cx="${x}" cy="${yy}" r="2.2" fill="#fff" stroke="${C.line}" stroke-width="1.4"/>`;
+    const C = TEMA[opt.tema] || TEMA.papel, t = TOPO[pl.topologia] ? pl.topologia : 'atual', P = plan({ ...pl, topologia: t }), nT = pl.trafos.length, has = P.n > 0 && t !== 'atual', bt = has && t === 'bt', lado = has && !bt;
+    // com um transformador há espaço para o desenho amplo; com vários, as colunas ficam compactas
+    const wide = bt && nT === 1, Z = wide ? 13 : lado ? 11 : 12, z2 = Z - 1.5;
+    const G = wide ? { w: 548, tr: 208, bus: [48, 388], nc: 88, k1: 288, k2: 468, cab: [224, 548], bar: [244, 528], bess: 308, wb: 130, fv: 380, cc: 468, gw: 150 }
+      : { w: 336, tr: 112, bus: [12, 204], nc: 42, k1: 152, k2: 272, cab: [92, 328], bar: [104, 316], bess: 140, wb: 84, fv: 218, cc: 284, gw: 96 };
+    const fvw = wide ? 86 : 66;
+    const cols = pl.trafos.map((kva, i) => {
+      const k = P.alloc[i], cab = P.cab[i] > 0, slots = ['carga'].concat(k && !cab ? ['bess'] : [], P.fv[i] && !cab ? ['fv'] : []), tr = G.tr, passo = wide ? 140 : 92;
+      return { kva, i, k, cab, slots, passo, tr, gx: tr + (wide ? 180 : 130), w: cab ? G.w : Math.max(tr + 70, tr + (slots.length - 1) * passo + (wide ? 80 : 50), P.gerBt ? tr + (wide ? 270 : 188) : 0) };
+    });
+    let wc = 0; cols.forEach(c => { c.x = wc; wc += c.w; });
+    const c0 = (cols[0].x + cols[0].tr + cols[nT - 1].x + cols[nT - 1].tr) / 2;
+    const lo = Math.min(0, c0 - (lado ? (P.gerMt ? 345 : 326) : P.gerMt ? 180 : 115)), hi = Math.max(wc + (bt ? 180 : lado ? 0 : 70), c0 + (P.gerMt ? (lado ? 255 : 340) : lado ? 130 : 215));
+    const W = Math.max(hi - lo + 40, 520), x0 = (W - hi + lo) / 2 - lo, cx = x0 + c0;
+    cols.forEach(c => { c.x += x0; c.tr += c.x; c.gx += c.x; });
+    const tz = 15, tit = opt.titulo ? wrap(opt.titulo, tz, W - 48, true) : [], sub = opt.titulo && opt.subtitulo ? wrap(opt.subtitulo, 11, W - 48) : [];
+    let o = '', y = opt.titulo ? 76 + (tit.length - 1) * 19 + Math.max(0, sub.length - 1) * 14 : 30;
+    const yTop = y, ln = (x1, y1, x2, y2, w, col, dash) => `<path d="M${x1} ${y1}L${x2} ${y2}" stroke="${col}" stroke-width="${w}" fill="none"${dash ? ` stroke-dasharray="${dash}"` : ''}/>`;
+    const L = (x1, y1, x2, y2) => ln(x1, y1, x2, y2, 1.5, C.ink), bus = (a, b, yy) => ln(a, yy, b, yy, 4, C.ink);
+    const poly = (pts, com) => `<path d="M${pts.map(p => p.join(' ')).join('L')}" stroke="${com ? C.acc : C.ink}" stroke-width="${com ? 1.25 : 1.5}" fill="none"${com ? ' stroke-dasharray="5 4"' : ''}/>`;
+    const tx = (x, yy, s, o2) => { o2 = o2 || {}; return `<text x="${x}" y="${yy}" font-size="${o2.z || Z}" fill="${o2.c || C.ink}" text-anchor="${o2.a || 'middle'}" font-weight="${o2.w || 400}">${esc(s)}</text>`; };
+    const nota = (x, yy, s, a) => tx(x, yy, s, { a, z: z2, c: C.sub });
+    const box = (x, yy, w, h, a, b, ems) => `<rect x="${x - w / 2}" y="${yy}" width="${w}" height="${h}" rx="8" fill="${ems ? C.ems : C.surf}" stroke="${ems ? C.acc : C.edge}" stroke-width="${ems ? 1.5 : 1.25}"${ems ? ' stroke-dasharray="5 4"' : ''}/>` +
+      tx(x, yy + (b ? h / 2 - 2 : h / 2 + 4.5), a, { w: 600 }) + (b ? nota(x, yy + h / 2 + 13, b) : '');
+    const aro = (x, yy, r, fill) => `<circle cx="${x}" cy="${yy}" r="${r}" fill="${fill || 'none'}" stroke="${C.ink}" stroke-width="1.5"/>`;
+    const trafo = (x, yy, horiz) => horiz ? aro(x - 7, yy, 11) + aro(x + 7, yy, 11) : aro(x, yy - 7, 12) + aro(x, yy + 7, 12);   // ocupa ±19 na vertical e ±18 na horizontal
+    const node = (x, yy) => aro(x, yy, 2.2, C.surf);
     // chave aberta na vertical: contato em cima, lâmina inclinada, contato embaixo
     const sw = (x, y1, y2) => L(x, y1, x, y1 + 10) + node(x, y1 + 12) + L(x, y2 - 12, x - 11, y1 + 18) + node(x, y2 - 12) + L(x, y2 - 10, x, y2);
-    const arrow = (x, y1, y2) => L(x, y1, x, y2 - 7) + `<path d="M${x - 4.5} ${y2 - 8}L${x + 4.5} ${y2 - 8}L${x} ${y2}Z" fill="${C.line}"/>`;
-    const dot = (x, yy) => `<circle cx="${x}" cy="${yy}" r="2.6" fill="${C.line}"/>`;
+    const arrow = (x, y1, y2) => L(x, y1, x, y2 - 7) + `<path d="M${x - 4.5} ${y2 - 8}L${x + 4.5} ${y2 - 8}L${x} ${y2}Z" fill="${C.ink}"/>`;
+    const dot = (x, yy) => `<circle cx="${x}" cy="${yy}" r="2.8" fill="${C.ink}"/>`;
 
-    tit.forEach((l, i) => { o += tx(24, 30 + i * 18, l, { a: 'start', z: 15, w: 600 }); });
-    sub.forEach((l, i) => { o += tx(24, 48 + (tit.length - 1) * 18 + i * 14, l, { a: 'start', z: 11, c: C.sub }); });
+    tit.forEach((l, i) => { o += tx(24, 30 + i * 19, l, { a: 'start', z: tz, w: 600 }); });
+    sub.forEach((l, i) => { o += tx(24, 49 + (tit.length - 1) * 19 + i * 14, l, { a: 'start', z: 11, c: C.sub }); });
 
     // rede e medição
-    o += box(cx, y, 176, 32, 'Rede da concessionária', '', C.rede); o += L(cx, y + 32, cx, y + 56);
-    o += box(cx, y + 56, 176, 42, 'Cabine de medição', 'Concessionária', C.rede); y += 98;
-    const com = []; let ems = null;   // pontos que o EMS supervisiona
+    o += box(cx, y, 190, 34, 'Rede da distribuidora') + L(cx, y + 34, cx, y + 50) + box(cx, y + 50, 190, 42, 'Cabine de entrada', 'medição e proteção'); y += 92;
+    const com = []; let ems = null;   // ligações do EMS
 
     if (has && t === 'mt') {
-      o += sw(cx, y, y + 62) + tx(cx + 16, y + 28, 'Religador', { a: 'start', w: 600 }) + tx(cx + 16, y + 41, 'Ponto de conexão', { a: 'start', z: 9.5, c: C.sub });
+      o += sw(cx, y, y + 62) + tx(cx + 16, y + 28, 'Religador', { a: 'start', w: 600 }) + nota(cx + 16, y + 42, 'ponto de conexão', 'start');
       const yj = y + 96, xt = cx - 62, xc = cx - 156, xb = cx - 262;
-      o += L(cx, y + 62, cx, yj + 44) + dot(cx, yj) + L(cx, yj, xt + 16, yj) + trafo(xt, yj, true) + L(xt - 16, yj, xc + 42, yj);
-      o += tx(xt, yj - 30, 'TR-BESS', { w: 600 }) + tx(xt, yj - 18, f(P.trBess) + ' kVA', { z: 9.5, c: C.sub });
-      o += box(xc, yj - 19, 84, 38, 'Transferência', f(P.ct) + ' kW', C.bess) + L(xc - 42, yj, xb + 44, yj) + box(xb, yj - 19, 88, 38, P.n + '× BESS', f(pl.pUnit) + ' kW cada', C.bess);
-      ems = [xb + 30, yj - 82]; com.push([[xb, yj - 19], [xb, yj - 44]], [[xc, yj - 19], [xc, yj - 63], [ems[0] + 36, yj - 63]], [[ems[0] + 36, yj - 70], [cx - 14, yj - 70], [cx - 14, y + 30]]);
+      o += L(cx, y + 62, cx, yj + 44) + dot(cx, yj) + L(cx, yj, xt + 18, yj) + trafo(xt, yj, true) + L(xt - 18, yj, xc + 43, yj);
+      o += tx(xt, yj - 31, 'TR-BESS', { w: 600 }) + nota(xt, yj - 18, f(P.trBess) + ' kVA');
+      o += box(xc, yj - 20, 86, 40, P.backup ? 'Transferência' : 'Quadro BT', P.backup ? f(P.ct) + ' kW' : 'do BESS') + L(xc - 43, yj, xb + 44, yj) + box(xb, yj - 20, 88, 40, 'BESS', P.n + ' × ' + f(pl.pUnit) + ' kW');
+      ems = [xb + 30, yj - 86]; com.push([[xb, yj - 20], [xb, yj - 46]], [[xc, yj - 20], [xc, yj - 60], [ems[0] + 40, yj - 60]], [[ems[0] + 40, yj - 72], [cx - 14, yj - 72], [cx - 14, y + 30]]);
       y = yj + 44;
     } else if (has && t === 'serie') {
-      const k = f(stdKva(Math.max(P.kw, pl.trafos.reduce((s, v) => s + v, 0)) * 1.0)) + ' kVA', y1 = y + 34, y2 = y + 96, y3 = y + 172, xb = cx - 170;
-      o += L(cx, y, cx, y1 - 16) + trafo(cx, y1) + tx(cx - 20, y1 - 2, 'Trafo abaixador', { a: 'end', w: 600 }) + tx(cx - 20, y1 + 11, 'MT/BT · ' + k, { a: 'end', z: 9.5, c: C.sub });
-      o += L(cx, y1 + 16, cx, y2) + box(cx, y2, 92, 38, 'Transferência', f(P.ct) + ' kW', C.bess) + L(cx - 46, y2 + 19, xb + 44, y2 + 19) + box(xb, y2, 88, 38, P.n + '× BESS', f(pl.pUnit) + ' kW cada', C.bess);
-      o += L(cx, y2 + 38, cx, y3 - 16) + trafo(cx, y3) + tx(cx - 20, y3 - 2, 'Trafo elevador', { a: 'end', w: 600 }) + tx(cx - 20, y3 + 11, 'BT/MT · ' + k, { a: 'end', z: 9.5, c: C.sub });
-      o += L(cx, y3 + 16, cx, y3 + 40);
-      ems = [xb, y2 - 62]; com.push([[xb, y2], [xb, y2 - 26]], [[ems[0] + 36, y2 - 44], [cx + 62, y2 - 44], [cx + 62, y2 + 12], [cx + 46, y2 + 12]]);
-      y = y3 + 40;
+      const k = f(stdKva(Math.max(P.kw, pl.trafos.reduce((s, v) => s + v, 0)))) + ' kVA', y1 = y + 34, y2 = y + 100, y3 = y + 180, xb = cx - 180;
+      o += L(cx, y, cx, y1 - 19) + trafo(cx, y1) + tx(cx - 22, y1 - 1, 'Trafo abaixador', { a: 'end', w: 600 }) + nota(cx - 22, y1 + 13, 'MT/BT · ' + k, 'end');
+      o += L(cx, y1 + 19, cx, y2) + box(cx, y2, 96, 40, P.backup ? 'Transferência' : 'Quadro BT', P.backup ? f(P.ct) + ' kW' : 'do BESS') + L(cx - 48, y2 + 20, xb + 46, y2 + 20) + box(xb, y2, 92, 40, 'BESS', P.n + ' × ' + f(pl.pUnit) + ' kW');
+      o += L(cx, y2 + 40, cx, y3 - 19) + trafo(cx, y3) + tx(cx - 22, y3 - 1, 'Trafo elevador', { a: 'end', w: 600 }) + nota(cx - 22, y3 + 13, 'BT/MT · ' + k, 'end');
+      o += L(cx, y3 + 19, cx, y3 + 42);
+      ems = [xb, y2 - 66]; com.push([[xb, y2], [xb, y2 - 26]], [[xb + 40, y2 - 36], [cx + 66, y2 - 36], [cx + 66, y2 + 20], [cx + 48, y2 + 20]]);
+      y = y3 + 42;
     }
 
-    // chave de transferência e gerador
-    const yq = y + (pl.gerador ? 134 : 0);
-    if (pl.gerador) {
+    // gerador em média tensão: transformador elevador e chave de transferência
+    const yq = y + (P.gerMt ? 138 : 0);
+    if (P.gerMt) {
       const xg = cx + 164, yg = y + 14;
-      o += box(xg, yg - 8, 86, 38, 'Gerador', 'Baixa tensão', C.ger) + L(xg, yg + 30, xg, yg + 40) + trafo(xg, yg + 56) + tx(xg + 16, yg + 54, 'TR-G', { a: 'start', w: 600 }) + tx(xg + 16, yg + 67, f(pl.kvaGerador) + ' kVA', { a: 'start', z: 9.5, c: C.sub });
-      o += `<rect x="${cx - 26}" y="${yq - 24}" width="52" height="50" rx="4" fill="none" stroke="${C.sub}" stroke-width="1" stroke-dasharray="3 3"/>`;
-      o += poly([[cx, y], [cx, yq - 40], [cx - 12, yq - 40], [cx - 12, yq - 14]]) + poly([[xg, yg + 72], [xg, yq - 34], [cx + 12, yq - 34], [cx + 12, yq - 14]]);
+      o += box(xg, yg - 8, 100, 40, 'Gerador', 'baixa tensão') + L(xg, yg + 32, xg, yg + 41) + trafo(xg, yg + 60) + tx(xg + 20, yg + 59, 'TR-G', { a: 'start', w: 600 }) + nota(xg + 20, yg + 73, f(pl.kvaGerador) + ' kVA', 'start');
+      o += `<rect x="${cx - 26}" y="${yq - 24}" width="52" height="50" rx="8" fill="none" stroke="${C.edge}" stroke-width="1.25" stroke-dasharray="3 3"/>`;
+      o += poly([[cx, y], [cx, yq - 40], [cx - 12, yq - 40], [cx - 12, yq - 14]]) + poly([[xg, yg + 79], [xg, yq - 34], [cx + 12, yq - 34], [cx + 12, yq - 14]]);
       o += node(cx - 12, yq - 12) + node(cx + 12, yq - 12) + L(cx - 11, yq - 10, cx, yq + 12) + node(cx, yq + 14) + L(cx, yq + 16, cx, yq + 26);
-      o += tx(cx - 34, yq + 20, 'Chave de transferência', { a: 'end', w: 600 }) + tx(cx - 34, yq + 33, 'Rede ou gerador', { a: 'end', z: 9.5, c: C.sub });
+      o += tx(cx - 34, yq + 4, 'Chave de transferência', { a: 'end', w: 600 }) + nota(cx - 34, yq + 18, 'rede ou gerador', 'end');
     }
-    // barramento e transformadores de distribuição
-    const yb = (pl.gerador ? yq + 26 : y) + 44;
-    o += L(cx, pl.gerador ? yq + 26 : y, cx, yb) + `<path d="M${x0} ${yb}L${x0 + busW} ${yb}" stroke="${C.line}" stroke-width="3.2"/>` + tx(x0 + busW, yb - 8, 'Barramento de média tensão', { a: 'end', z: 9.5, c: C.sub });
-    const xs = pl.trafos.map((_, i) => x0 + (busW - nT * colW) / 2 + colW * (i + 0.5)), yt = yb + 36;
-    let yEnd = yt + 78;
-    pl.trafos.forEach((kva, i) => {
-      const x = xs[i], k = P.alloc[i];
-      o += L(x, yb, x, yt - 16) + trafo(x, yt) + tx(x + 15, yt - 3, 'TR-' + (i + 1), { a: 'start', w: 600, z: 10.5 }) + tx(x + 15, yt + 9, f(kva) + ' kVA', { a: 'start', z: 9, c: C.sub });
-      if (has && t === 'bt' && k) {
-        const yc = yt + 34, xbs = x + 18;
-        o += L(x, yt + 16, x, yc) + box(x, yc, 70, 30, 'Transf.', f(ctKw(k * pl.pUnit)) + ' kW', C.bess);
-        o += arrow(x - 22, yc + 30, yc + 124) + L(xbs, yc + 30, xbs, yc + 46) + box(xbs, yc + 46, 56, 36, k + '× BESS', f(k * pl.pUnit) + ' kW', C.bess);
-        com.push([[xbs + 18, yc + 82], [xbs + 18, yc + 100]]); yEnd = Math.max(yEnd, yc + 124);
-      } else o += arrow(x, yt + 16, yt + 78);
+
+    // barramento de média tensão (só com mais de um transformador) e colunas de baixa tensão
+    const ys = P.gerMt ? yq + 26 : y, yb = ys + (nT > 1 ? 44 : 10), yt = yb + 28, yM = yt + 38, yL = yM - 13;
+    o += L(cx, ys, cx, yb);
+    if (nT > 1) o += bus(cols[0].tr - 22, cols[nT - 1].tr + 22, yb) + nota(cols[nT - 1].tr + 22, yb - 9, 'barramento de média tensão', 'end');
+    const chave = (x, yy, s) => `<rect x="${x - 16}" y="${yy}" width="32" height="24" rx="4" fill="${C.surf}" stroke="${C.ink}" stroke-width="1.25"/>` + tx(x, yy + 16.5, s, { w: 600 });
+    const trava = (a, b, yy) => ln(a, yy, b, yy, 1.25, C.edge, '2 3') + nota((a + b) / 2, yy - 6, 'intertravamento');
+    const gerador = x => box(x, yt + 42, G.gw, 40, 'Gerador', f(pl.kvaGerador) + ' kVA');
+    let cb = '', yEnd = 0; const uns = [], cabs = [], xE = x0 + wc + (bt ? 114 : 0);   // unidades e cabines que o EMS comanda
+    cols.forEach(c => {
+      const { x: X, tr: T, k } = c, yQ = yt + (c.cab || !P.gerBt ? 90 : 152);
+      cb += L(T, yb, T, yt - 19) + trafo(T, yt) + tx(T - 22, yt - 3, 'TR-' + (c.i + 1), { a: 'end', w: 600 }) + nota(T - 22, yt + 13, f(c.kva) + ' kVA', 'end') + L(T, yt + 19, T, yQ);
+      if (bt) cb += aro(T, yM, 9, C.surf) + tx(T, yM + 4, 'M', { z: z2 }) + nota(T - 18, yM + 4, 'medidor do EMS', 'end');
+      cb += `<rect x="${T - 7}" y="${yM + 18}" width="14" height="14" rx="0" fill="${C.surf}" stroke="${C.ink}" stroke-width="1.25"/>` + nota(T - 18, yM + 29, 'disjuntor geral', 'end');
+      if (c.cab) {
+        const yT = yQ + 32, yB = yT + 112, yU = yB + 62, x1 = X + G.k1, xg = X + G.k2, xm = (x1 + xg) / 2, xcc = X + G.cc + (wide && P.fv[c.i] ? 24 : 0), xbs = X + G.bess - (wide && P.fv[c.i] ? 32 : 0), wb = wide && P.fv[c.i] ? 104 : G.wb;
+        cb += `<rect x="${X + G.cab[0]}" y="${yT}" width="${G.cab[1] - G.cab[0]}" height="142" rx="8" fill="none" stroke="${C.edge}" stroke-width="1.25" stroke-dasharray="3 3"/>`;
+        cb += bus(X + G.bus[0], X + G.bus[1], yQ) + tx(X + G.nc + 12, yQ + 20, 'QGBT', { a: 'start', w: 600 }) + arrow(X + G.nc, yQ, yQ + 90);
+        if (wide) cb += tx(X + G.nc, yQ + 110, 'Cargas não críticas') + nota(X + G.nc, yQ + 126, 'desligam sem rede');
+        else cb += tx(X + G.nc, yQ + 108, 'Cargas não') + tx(X + G.nc, yQ + 123, 'críticas') + nota(X + G.nc, yQ + 138, 'desligam') + nota(X + G.nc, yQ + 151, 'sem rede');
+        const nome = wide ? ['Cabine de transferência'] : ['Cabine de', 'transferência'];
+        nome.forEach((l, j) => { cb += tx(xm, yT + 17 + j * 14, l, { w: 600 }); }); cb += nota(xm, yT + 32 + (nome.length - 1) * 12, f(P.cab[c.i]) + ' kW');
+        cb += L(x1, yQ, x1, yB) + (P.gerBt ? gerador(xg) + L(xg, yt + 82, xg, yB) + trava(x1 + 16, xg - 16, yT + 68) + chave(xg, yT + 56, 'K2') : '') + chave(x1, yT + 56, 'K1');
+        cb += bus(X + G.bar[0], X + G.bar[1], yB) + nota(xm, yB - 11, 'barra crítica') + L(xbs, yB, xbs, yU) + box(xbs, yU, wb, 42, 'BESS', k + ' × ' + f(pl.pUnit) + ' kW');
+        if (P.fv[c.i]) cb += L(X + G.fv, yB, X + G.fv, yU) + box(X + G.fv, yU, fvw, 42, 'Solar', f(P.fv[c.i]) + ' kWp');
+        cb += arrow(xcc, yB, yB + 72);
+        const kw = P.crit[c.i] ? f(P.crit[c.i]) + ' kW' : '';
+        if (wide) cb += tx(xcc, yB + 90, 'Cargas críticas') + nota(xcc, yB + 106, 'mantidas pelo BESS') + (kw ? nota(xcc, yB + 120, kw) : '');
+        else cb += tx(xcc, yB + 86, 'Cargas') + tx(xcc, yB + 100, 'críticas') + (kw ? nota(xcc, yB + 114, kw) : '');
+        uns.push([xbs, yU + 42]); cabs.push(c); c.yC = yT + 66; yEnd = Math.max(yEnd, yB + 122);
+      } else {
+        if (P.gerBt) cb += gerador(c.gx) + L(c.gx, yt + 82, c.gx, yQ) + trava(T + 16, c.gx - 16, yt + 124) + chave(T, yt + 112, 'K1') + chave(c.gx, yt + 112, 'K2');
+        cb += bus(T - 40, X + c.w - 20, yQ) + (P.gerBt ? tx(T - 48, yQ + 4, 'QGBT', { a: 'end', w: 600 }) : tx(T + 12, yQ + 20, 'QGBT', { a: 'start', w: 600 }));
+        c.slots.forEach((q, j) => { const x = T + c.passo * j;
+          if (q === 'carga') cb += arrow(x, yQ, yQ + 60) + tx(x, yQ + 78, 'Cargas');
+          else cb += L(x, yQ, x, yQ + 36) + (q === 'bess' ? box(x, yQ + 36, wide ? 124 : 84, 42, 'BESS', k + ' × ' + f(pl.pUnit) + ' kW') : box(x, yQ + 36, wide ? 100 : 76, 42, 'Solar', f(P.fv[c.i]) + ' kWp'));
+          if (q === 'bess') uns.push([x, yQ + 78]); });
+        yEnd = Math.max(yEnd, yQ + 82);
+      }
     });
-    if (has && t === 'bt') {   // o EMS é controle, não carga: fica ao lado, fora do caminho da energia
-      const yc = yt + 34, yl = yc + 100, ex = x0 - 62;
-      ems = [ex, yc + 47];
-      com.push([[Math.max(...xs.filter((_, i) => P.alloc[i])) + 36, yl], [ex, yl], [ex, yc + 81]]);
+    if (bt) {   // o EMS é controle, não carga: fica ao lado, fora do caminho da energia
+      const u = cabs[cabs.length - 1], yl = yEnd + 14, ey = u ? u.yC - 22 : (yM + yl) / 2 - 22;
+      ems = [xE, ey]; com.push([[xE, ey], [xE, yL], [cols[0].tr + 22, yL]], [[xE, ey + 44], [xE, yl], [Math.min(...uns.map(q => q[0]), ...cabs.filter(c => c !== u || c.i !== nT - 1).map(c => c.x + G.cab[0] - 6)), yl]]);
+      cols.forEach(c => { com.push([[c.tr + 22, yL], [c.tr + 22, yM], [c.tr + 9, yM]]);
+        if (P.gerBt) { const g = c.cab ? c.x + G.k2 : c.gx; com.push(c.i === nT - 1 ? [[xE, yt + 62], [g + G.gw / 2, yt + 62]] : [[g, yL], [g, yt + 42]]); } });
+      uns.forEach(([x, yy]) => com.push([[x, yy], [x, yl]]));
+      cabs.forEach(c => com.push(c === u && c.i === nT - 1 ? [[xE - 58, c.yC], [c.x + G.cab[1], c.yC]] : [[c.x + G.cab[0] - 6, yl], [c.x + G.cab[0] - 6, c.yC + 50], [c.x + G.cab[0], c.yC + 50]]));
+      yEnd = yl;
     }
+    // faixa que separa os níveis de tensão, dividida no meio dos transformadores
+    if (!lado) o = `<rect x="16" y="${yTop - 14}" width="${W - 32}" height="${yt - yTop + 14}" rx="8" fill="${C.band}"/>` + nota(W - 32, yTop + 8, 'Média tensão', 'end') + nota(bt && P.gerMt ? xE - 10 : W - 32, yt + 16, 'Baixa tensão', 'end') + o;
     if (ems) {
-      const [ex, ey] = ems, xl = Math.min(ex - 88, x0 - 20);   // xl: descida à esquerda do bloco dos BESS
-      o += box(ex, ey, 72, 34, 'EMS', 'Controle', C.ems, true);
-      if (pl.gerador) com.push(t === 'bt' ? [[ex, ey], [ex, yq], [cx - 26, yq]] : [[ex - 36, ey + 17], [xl, ey + 17], [xl, yq], [cx - 26, yq]]);
+      const [ex, ey] = ems, we = bt ? 116 : 80, he = bt ? 44 : 40, xl = Math.max(14, Math.min(ex - 88, x0 - 20));   // xl: descida à esquerda do bloco dos BESS
+      if (P.gerMt) com.push(bt ? [[ex, yL], [ex, yq], [cx + 26, yq]] : [[ex - 40, ey + 20], [xl, ey + 20], [xl, yq - 14], [cx - 26, yq - 14]]);
       com.forEach(c => { o += poly(c, true); });
+      o += box(ex, ey, we, he, 'EMS', 'controle', true);
     }
+    o += cb;
     // legenda e nota
-    const yl = yEnd + 30;
-    if (ems) o += `<path d="M${cx - 150} ${yl - 4}L${cx - 112} ${yl - 4}" stroke="${C.com}" stroke-width="1.2" stroke-dasharray="5 4"/>` + tx(cx - 104, yl, 'Comunicação do EMS', { a: 'start', z: 10, c: C.sub });
-    o += arrow(cx + 40, yl - 12, yl + 2) + tx(cx + 52, yl, 'Cargas em baixa tensão', { a: 'start', z: 10, c: C.sub });
-    const nota = wrap('Diagrama unifilar simplificado para estudo de arquitetura. Proteções, seccionamentos e cabeamento não representados.', 9.5, W - 48);
-    nota.forEach((l, i) => { o += tx(24, yl + 30 + i * 13, l, { a: 'start', z: 9.5, c: C.sub }); });
-    const H = yl + 46 + (nota.length - 1) * 13;
-    const svg = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" font-family="Inter, 'Segoe UI', Arial, sans-serif" role="img" aria-label="${esc(TOPO[t][0])}">` +
-      `<rect x="0.5" y="0.5" width="${W - 1}" height="${H - 1}" rx="10" fill="#fff" stroke="${C.frame}"/>` + o + '</svg>';
+    let yl = yEnd + 34; const leg = P.gerBt ? 'K1: chave da rede · K2: chave do gerador' : P.cab.some(Boolean) ? 'K1: chave da rede' : '';
+    const lg = (x, s) => tx(x, yl, s, { a: 'start', z: 11, c: C.sub });
+    o += ln(24, yl - 4, 56, yl - 4, 1.5, C.ink) + lg(64, 'energia') + (ems ? ln(128, yl - 4, 160, yl - 4, 1.25, C.acc, '5 4') + lg(168, 'comunicação e medição do EMS') : '');
+    if (leg && W > 640) o += lg(ems ? 356 : 128, leg); else if (leg) { yl += 16; o += lg(24, leg); }
+    const rod = wrap('Diagrama unifilar simplificado para estudo de arquitetura. Proteções, seccionamentos e cabeamento não representados.', 10, W - 48);
+    rod.forEach((l, i) => { o += tx(24, yl + 24 + i * 13, l, { a: 'start', z: 10, c: C.sub }); });
+    const H = yl + 42 + (rod.length - 1) * 13;
+    const svg = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" font-family="Inter, 'Segoe UI', Arial, sans-serif" role="img" aria-label="${esc(titulo({ ...pl, topologia: has ? t : 'atual' }))}">` +
+      `<rect x="0.5" y="0.5" width="${W - 1}" height="${H - 1}" rx="8" fill="${C.bg}" stroke="${C.frame}"/>` + o + '</svg>';
     return { svg, w: W, h: H, titulo: TOPO[t][0], descricao: TOPO[t][1], notes: P.notes, plano: P };
   }
 
@@ -198,6 +260,6 @@
     return Uint8Array.from(out, ch => ch.charCodeAt(0));
   }
 
-  const BD = { TOPO, draw, pdf, wrap, plan, distribute, stdKva, ctKw };
+  const BD = { TOPO, titulo, draw, pdf, wrap, textW, plan, distribute, stdKva, ctKw };
   if (typeof module !== 'undefined' && module.exports) module.exports = BD; else root.BD = BD;
 })(typeof window !== 'undefined' ? window : globalThis);
