@@ -1,4 +1,4 @@
-// Interface da Calculadora BESS. Todo cálculo vem de BE.run (engine.js); o diagrama, de BD.draw (diagram.js).
+// Interface da Calculadora BESS. Todo cálculo vem de BE.run (engine.js); o diagrama, de BD.draw (diagram.js); o fluxo de energia, de BF.draw (flow.js).
 (function () {
   'use strict';
   const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -59,10 +59,10 @@
     };
     el.onpointerleave = () => { tip.hidden = true; xh.setAttribute('visibility', 'hidden'); };
   }
-  // barras horizontais em HTML: [{label, value, text, cls}]
+  // barras horizontais em HTML: [{label, value, text, cls, id}]
   function bars(el, rows) {
     const max = Math.max(...rows.map(r => Math.abs(r.value)), 1e-9);
-    el.innerHTML = rows.map(r => '<div class="bar-row"><span>' + esc(r.label) + '</span><div class="track"><i class="' + (r.cls || 'c-bess') + '" style="width:' + (Math.abs(r.value) / max * 100).toFixed(1) + '%"></i></div><b>' + esc(r.text) + '</b></div>').join('');
+    el.innerHTML = rows.map(r => '<div class="bar-row"' + (r.id ? ' data-etapa="' + r.id + '"' : '') + '><span>' + esc(r.label) + '</span><div class="track"><i class="' + (r.cls || 'c-bess') + '" style="width:' + (Math.abs(r.value) / max * 100).toFixed(1) + '%"></i></div><b>' + esc(r.text) + '</b></div>').join('');
   }
   const table = (el, rows, head) => { el.innerHTML = (head ? '<thead><tr>' + head.map(h => '<th>' + h + '</th>').join('') + '</tr></thead>' : '') + '<tbody>' + rows.map(r => '<tr' + (r.cls ? ' class="' + r.cls + '"' : '') + '>' + (r.cells || r).map((c, i) => '<td>' + c + '</td>').join('') + '</tr>').join('') + '</tbody>'; };
 
@@ -90,6 +90,64 @@
     if (el.dataset.n === String(l.length) && el.contains(document.activeElement)) return;
     el.dataset.n = l.length;
     el.innerHTML = l.length ? '<table class="tbl crit"><thead><tr><th>Carga</th><th>Potência (kW)</th><th>Partida</th><th></th></tr></thead><tbody>' + l.map((c, i) => '<tr data-i="' + i + '"><td><input class="inp" data-c="nome" maxlength="60" aria-label="Nome da carga" value="' + esc(c.nome) + '"></td><td><input class="inp" type="number" min="0" step="0.5" data-c="kw" aria-label="Potência em kW" value="' + c.kw + '"></td><td><select class="inp" data-c="partida" aria-label="Tipo de partida">' + Object.entries(PART).map(([k, t]) => '<option value="' + k + '"' + (k === c.partida ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></td><td><button type="button" class="x no-print" data-rm="' + i + '" aria-label="Remover ' + esc(c.nome) + '">×</button></td></tr>').join('') + '</tbody></table>' : '<p class="hint">Lista vazia: vale o total informado ao lado.</p>';
+  }
+
+  // ---------- fluxo de energia: desenho, conta e animação ----------
+  // passo null = quadro completo. O estado fica fora do SVG porque cada edição redesenha tudo.
+  const fx = { base: 'estudo', modo: 'ciclo', passo: null, tocando: false, foco: null, timer: 0 }, FX_MS = 1300;
+  const fluxoAtual = () => R.fluxo[R.fluxo.estudo.entrada > 0 ? fx.base : 'cem'];
+  function fluxo() {
+    const e = R.eff, F = fluxoAtual(), N = F.ida.length, vazio = !(R.fluxo.estudo.entrada > 0), casas = F.entrada < 10 ? 2 : 1, k = v => v.toLocaleString('pt-BR', { minimumFractionDigits: casas, maximumFractionDigits: casas }), p2 = v => f(v * 100, 2) + ' %';
+    bars($('#rte'), F.perdas.map(x => ({ id: x.id, label: x.label, value: x.total, text: '−' + x.pp.toFixed(2).replace('.', ',') + ' p.p. · ' + k(x.total) + ' kWh', cls: 'c-neg' })).concat([{ label: 'Rendimento total', value: 0, text: pct(F.rte), cls: 'c-bess' }]));
+    $('#fx-nota').textContent = vazio ? 'O ciclo deste estudo está sem energia. Os valores abaixo são para cada 100 kWh da rede.' : F === R.fluxo.cem ? 'Para cada 100 kWh retirados da rede, com os rendimentos deste estudo.' : 'Um ciclo do sistema dimensionado, no início da vida útil.';
+    $('#fx-base [data-v=estudo]').disabled = vazio;
+    $('#fx-facts').innerHTML = [['Retirado da rede', k(F.entrada) + ' kWh', 0], ['Guardado nas células', k(F.guardado) + ' kWh', N], ['Entregue à carga', k(F.entregue) + ' kWh', 2 * N + 1], ['Rendimento de ida e volta', pct(F.rte), 2 * N + 2]].map(([l, v, n]) => '<div><small>' + l + '</small><strong data-passo="' + n + '">' + v + '</strong></div>').join('');
+    $('#fluxo').innerHTML = BF.draw(F, { tema: 'tela' }).svg;
+    const linha = (nome, l, total, n) => '<div data-passo="' + n + '"><b>' + nome + '</b><span class="fatores">' + l.map(x => '<span data-etapa="' + x.id + '">' + p2(x.eta) + '<small>' + esc(x.label) + '</small></span>').join('<i>×</i>') + '<i>=</i></span><strong>' + p2(total) + '</strong></div>';
+    $('#fx-conta').innerHTML = linha('Ida', F.ida, F.etaIda, N) + linha('Volta', F.volta, F.etaVolta, 2 * N + 1) +
+      '<div class="total" data-passo="' + (2 * N + 2) + '"><b>Ida × volta</b><span class="fatores"><span>' + p2(F.etaIda) + '<small>Ida</small></span><i>×</i><span>' + p2(F.etaVolta) + '<small>Volta</small></span><i>=</i></span><strong>' + pct(F.rte) + '<small>sem auxiliares: ' + pct(F.rteSemAux) + '</small></strong></div>';
+    table($('#fx-tbl'), F.perdas.map(x => [esc(x.label), x.id === 'aux' ? '—' : k(x.ida), k(x.volta), k(x.total), f(x.pp, 2)]).concat([{ cls: 'hl', cells: ['Total', k(F.total.ida), k(F.total.volta), k(F.total.total), f(F.total.pp, 2)] }]), ['Etapa', 'Ida (kWh)', 'Volta (kWh)', 'Total (kWh)', '% do que saiu da rede']);
+    const it = e.items; table($('#fx-front'), [['Só a bateria, em corrente contínua', it[0]], ['Com o conversor', it[1]], ['No ponto de conexão, sem auxiliares', it[3]], ['No ponto de conexão, com auxiliares', it[4]]].map(([l, x]) => [l, f(x.depois, 1) + ' %']), ['Onde se mede', 'Rendimento']);
+    fluxoEstado();
+  }
+  // mostra o passo atual: o que ainda não aconteceu fica oculto e o outro sentido, esmaecido
+  function fluxoEstado() {
+    const el = $('#fluxo-bloco'), N = fluxoAtual().ida.length, s = fx.passo, fim = 2 * N + 2, sentido = s == null ? (fx.modo === 'ciclo' ? null : fx.modo) : s <= N ? 'ida' : s < fim ? 'volta' : null;
+    $$('[data-passo]', el).forEach(x => x.classList.toggle('off', s != null && +x.dataset.passo > s));
+    $$('[data-sentido]', el).forEach(x => x.classList.toggle('dim', sentido != null && x.dataset.sentido !== sentido));
+    $$('[data-pontos]', el).forEach(x => { x.classList.toggle('on', x.dataset.pontos === sentido); x.classList.toggle('corre', s != null); });
+    el.classList.toggle('pausado', !fx.tocando);
+    const nv = s == null ? (fx.modo === 'volta' ? 0.06 : 1) : s <= N ? Math.max(s / N, 0.06) : Math.max(1 - (s - N) / N, 0.06); $('.nivel', el).style.transform = 'scaleY(' + nv + ')';
+    $('#fx-play').textContent = fx.tocando ? '❚❚ Pausar' : s == null ? '▶ Reproduzir' : '▶ Continuar';
+    $$('#fx-modo button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === fx.modo)); $$('#fx-base button').forEach(b => b.setAttribute('aria-pressed', R.fluxo[b.dataset.v] === fluxoAtual()));
+    fluxoFoco(fx.foco);
+  }
+  function fluxoFoco(id) { fx.foco = id; $$('#s-rte [data-etapa], #s-rte label').forEach(x => x.classList.toggle('foco', !!id && etapaDe(x) === id)); }
+  const CAMPO_ETAPA = { rteBat: 'bateria', pcs: 'pcs', trafo: 'trafo', nTrafos: 'trafo', cabos: 'cabos', aux: 'aux' };
+  function etapaDe(el) {   // etapa de um equipamento, de uma linha da lista ou de um campo
+    const x = el && el.closest && el.closest('#s-rte [data-etapa], #s-rte label'); if (!x) return null;
+    return x.dataset.etapa || CAMPO_ETAPA[($('[data-k]', x) || { dataset: {} }).dataset.k] || null;
+  }
+  function fluxoAnda() {
+    clearTimeout(fx.timer); if (!fx.tocando || document.hidden) return;
+    fx.timer = setTimeout(() => { if (++fx.passo > 2 * fluxoAtual().ida.length + 2) { fx.passo = null; fx.tocando = false; } fluxoEstado(); fluxoAnda(); }, FX_MS);
+  }
+  function fluxoToca(sim) { fx.visto = true; fx.tocando = sim; if (sim && fx.passo == null) { fx.passo = 0; fx.modo = 'ciclo'; } fluxoEstado(); fluxoAnda(); }
+  function fluxoInit() {
+    const sec = $('#s-rte'), calmo = matchMedia('(prefers-reduced-motion: reduce)');
+    $('#fx-play').addEventListener('click', () => fluxoToca(!fx.tocando));
+    $('#fx-modo').addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (!b) return; fx.modo = b.dataset.v; fx.passo = null; fluxoToca(false); });
+    $('#fx-base').addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (b) { fx.base = b.dataset.v; fluxo(); } });
+    $('#fx-png').addEventListener('click', () => png(BF.draw(fluxoAtual(), { titulo: 'O caminho da energia em um ciclo: rendimento de ida e volta de ' + pct(R.eff.rte), subtitulo: [R.p.nome, 'sem auxiliares: ' + pct(fluxoAtual().rteSemAux)].filter(Boolean).join(' · ') })).then(b => dl(b, 'png', 'fluxo-de-energia-bess')).catch(() => toast('Não consegui gerar a imagem.')));
+    document.addEventListener('visibilitychange', fluxoAnda);
+    // campo, linha da lista e equipamento se destacam juntos; ao sair do mouse, volta o destaque de quem tem o foco
+    const doFoco = () => (sec.contains(document.activeElement) ? etapaDe(document.activeElement) : null);
+    sec.addEventListener('pointerover', e => fluxoFoco(etapaDe(e.target) || doFoco())); sec.addEventListener('pointerleave', () => fluxoFoco(doFoco()));
+    sec.addEventListener('focusin', e => fluxoFoco(etapaDe(e.target))); sec.addEventListener('focusout', () => fluxoFoco(null));
+    const vai = e => { const q = e.target.closest('[data-campo]'); if (!q) return; e.preventDefault(); const c = $('#s-rte [data-k=' + q.dataset.campo + ']'); c.focus({ preventScroll: true }); c.scrollIntoView({ block: 'center', behavior: calmo.matches ? 'auto' : 'smooth' }); };
+    $('#fluxo').addEventListener('click', vai); $('#fluxo').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') vai(e); });
+    if (calmo.matches) return;
+    const io = new IntersectionObserver(es => { if (!es.some(x => x.isIntersecting)) return; io.disconnect(); if (!fx.visto) fluxoToca(true); }, { threshold: 0.6 }); io.observe($('#fluxo'));   // toca uma vez, ao aparecer
   }
 
   // ---------- desenho ----------
@@ -161,7 +219,7 @@
       .map(([l, v]) => '<div><small>' + l + '</small><strong>' + v + '</strong></div>').join('');
 
     // 4. eficiência
-    bars($('#rte'), e.items.map(i => ({ label: i.label, value: i.perda, text: '−' + f(i.perda, 2) + ' p.p. → ' + f(i.depois, 1) + ' %', cls: 'c-neg' })).concat([{ label: 'Rendimento no ponto de conexão', value: 0, text: pct(e.rte), cls: 'c-bess' }]));
+    fluxo();
 
     // 5. vida útil
     const v = R.vida, ys = R.ret.map(r => String(r.ano));
@@ -222,10 +280,10 @@
 
   // ---------- diagrama: exportação ----------
   // os arquivos saem na versão clara, para relatório, slide e impressão
-  const svgText = () => { const d = papel(); return d.svg.replace('<svg ', '<svg width="' + d.w * 2 + '" height="' + d.h * 2 + '" '); };
-  function png() {
+  const svgText = (d = papel()) => d.svg.replace('<svg ', '<svg width="' + d.w * 2 + '" height="' + d.h * 2 + '" ');
+  function png(d) {
     return new Promise((ok, no) => {
-      const img = new Image(), url = URL.createObjectURL(new Blob([svgText()], { type: 'image/svg+xml' }));
+      const img = new Image(), url = URL.createObjectURL(new Blob([svgText(d)], { type: 'image/svg+xml' }));
       img.onload = () => { const cv = document.createElement('canvas'); cv.width = img.width; cv.height = img.height; const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height); g.drawImage(img, 0, 0); URL.revokeObjectURL(url); cv.toBlob(ok, 'image/png'); };
       img.onerror = no; img.src = url;
     });
@@ -252,7 +310,7 @@
   async function init() {
     $('#horas').innerHTML = Array.from({ length: 24 }, (_, h) => '<label>' + h + 'h<input class="inp" type="number" min="0" step="any" data-h="' + h + '"></label>').join('');
     $('#crit-add').innerHTML = TIPICAS.map((t, i) => '<button type="button" data-t="' + i + '">+ ' + t[0] + '</button>').join('') + '<button type="button" data-t="-1">+ Outra carga</button>';
-    raw = load(); fill(); render();
+    raw = load(); fill(); render(); fluxoInit();
     document.addEventListener('input', e => {
       const el = e.target;
       if (el.dataset.k) { raw.necessidade = R.p.necessidade; raw[el.dataset.k] = el.type === 'number' ? (el.value === '' ? null : +el.value) : el.value; changed(); }

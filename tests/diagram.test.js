@@ -53,6 +53,14 @@ for (const topologia of ['atual', 'mt', 'serie', 'bt']) for (const gerTensao of 
     const L = BD.textW(s, +z, +w >= 600) * 1.12, x1 = +x - L * { start: 0, middle: 0.5, end: 1 }[a]; assert.ok(x1 >= 0 && x1 + L <= d.w, [topologia, gerTensao, trafos, s].join(' '));
   }
 }
+// as quatro topologias têm a mesma linguagem: faixas de tensão, mesma escala e EMS à direita de toda a energia
+for (const gerTensao of ['bt', 'mt']) for (const backup of ['sim', 'nao']) for (const topologia of ['atual', 'mt', 'serie', 'bt']) {
+  const d = BD.draw({ ...um, topologia, gerTensao, backup }); assert.ok(d.w >= 768 && d.w <= 960, topologia + ' ' + d.w);
+  assert.ok(d.svg.includes('>Média tensão<') && d.svg.includes('>Baixa tensão<'));
+  if (topologia === 'atual') continue;
+  const x = t => Math.max(...[...d.svg.matchAll(new RegExp('<text x="([\\d.]+)"[^>]*>' + t + '<', 'g'))].map(m => +m[1])); assert.ok(x('EMS') > Math.max(x('BESS'), x('QGBT'), x('Gerador')), topologia);
+  if (topologia !== 'bt') assert.strictEqual(d.svg.includes('>KT<'), backup === 'sim');
+}
 // textos longos quebram, sem perder palavra
 const longo = 'Estudo de armazenamento da unidade industrial de nome muito comprido '.repeat(3).trim(), linhas = BD.wrap(longo, 11, 400);
 assert.ok(linhas.length > 1); assert.strictEqual(linhas.join(' '), longo);

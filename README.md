@@ -29,8 +29,9 @@ index.html      interface
 styles.css      tokens do Workbench + estilos locais (inclui o estilo de impressão)
 engine.js       motor puro: BE.run(premissas) devolve tudo o que a tela mostra
 diagram.js      gerador puro de diagramas: BD.draw(planta) devolve SVG
+flow.js         gerador puro do fluxo de energia: BF.draw(fluxo) devolve SVG
 app.js          interface: campos, gráficos em SVG, tabelas, exportação, estudos salvos
-tests/          node tests/engine.test.js e node tests/diagram.test.js
+tests/          node tests/engine.test.js, node tests/diagram.test.js e node tests/flow.test.js
 ```
 
 Sem bibliotecas de terceiros além do SDK do Supabase.
