@@ -250,6 +250,28 @@ i.c-alt, rect.c-alt { background: var(--c-alt); fill: var(--c-alt); } i.c-neg, r
 @media (max-width: 1100px) { .layout { grid-template-columns: minmax(0, 1fr); } .nav { position: static; display: flex; flex-wrap: wrap; } .nav a { border-left: 0; border-bottom: 2px solid var(--color-hairline); } .nav a.on { border-bottom-color: var(--color-primary); } .cols3 { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 820px) { #checks td, #checks th { white-space: normal; } #crit-lista { overflow-x: auto; } .tbl.crit { min-width: 480px; } .cols2, .cols2.wide-right { grid-template-columns: minmax(0, 1fr); } .kpi { border-right: 0; border-bottom: 1px solid var(--color-hairline); } }
 
+/* fluxo de energia da seção de eficiência */
+#fx-tbl td:first-child, #fx-tbl th:first-child { text-align: left; }
+#rte .bar-row { grid-template-columns: minmax(0, 12em) minmax(40px, 1fr) minmax(12em, auto); } #rte b { text-align: right; }
+.fluxo { margin-top: var(--spacing-2xl); }
+.fluxo .bar { margin-bottom: var(--spacing-sm); } #fx-play { min-width: 128px; } .seg button:disabled { opacity: .45; cursor: not-allowed; }
+#fluxo { --dg-w: 960px; } #fluxo text { font-variant-numeric: tabular-nums; }
+.fluxo [data-passo], .fluxo [data-sentido] { transition: opacity .45s ease; } .fluxo .off { opacity: 0; } .fluxo .dim { opacity: .35; }
+.fluxo .nivel { transform-box: fill-box; transform-origin: 50% 100%; transition: transform 1s ease; }
+.fluxo .pontos.on { opacity: 1; } .fluxo .pontos.corre { animation: fluxo-corre .9s linear infinite; } .fluxo.pausado .pontos { animation-play-state: paused; }
+@keyframes fluxo-corre { from { stroke-dashoffset: 28; } to { stroke-dashoffset: 0; } }
+.fluxo .eq { cursor: pointer; outline: none; } .fluxo .eq.foco .alvo { stroke: var(--color-primary); stroke-width: 1.5; } .fluxo .eq:focus-visible .alvo { stroke: var(--color-primary); stroke-width: 2.5; }
+#s-rte label.foco, .bar-row.foco { color: var(--color-ink-strong); } #s-rte label.foco .inp { border-color: var(--color-primary); }
+.bar-row.foco .track { outline: 1px solid var(--color-primary); }
+.conta { display: grid; gap: var(--spacing-xs); }
+.conta > div { display: grid; grid-template-columns: 7em auto minmax(0, 1fr); gap: var(--spacing-md); align-items: center; padding: 8px 12px; border-left: 3px solid var(--c-rede); font-variant-numeric: tabular-nums; }
+.conta > div:nth-child(2) { border-left-color: var(--c-bess); } .conta > .total { border-left-color: var(--color-primary); background: rgba(0,217,146,.07); }
+.conta b { font-size: 14px; } .conta .fatores { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; font-size: 15px; line-height: 1.35; }
+.conta i { font-style: normal; color: var(--color-mute); } .conta small { display: block; font-size: 12px; font-weight: 400; color: var(--color-mute); }
+.conta strong { font-size: 17px; line-height: 1.35; color: var(--color-ink-strong); } .conta .total strong { font-size: 22px; } .conta .foco { color: var(--color-primary); }
+@media (max-width: 820px) { .conta > div { grid-template-columns: minmax(0, 1fr); gap: 4px; } }
+@media (prefers-reduced-motion: reduce) { .fluxo [data-passo], .fluxo [data-sentido], .fluxo .nivel { transition: none; } .fluxo .pontos.corre { animation: none; } }
+
 /* relatório: papel claro, sem navegação nem botões */
 @media print {
   :root { --color-canvas: #fff; --color-canvas-soft: #fff; --color-ink: #111; --color-ink-strong: #000; --color-body: #333; --color-mute: #666; --color-hairline: #ccc; --c-grid: #e4e4e4; --c-carga: #555; --dg-edge: #999; --dg-band: #f1f0ec; --dg-ems: #e6f4ee; --color-primary: #0a7d55; --color-primary-soft: #0a7d55; }
@@ -260,6 +282,7 @@ i.c-alt, rect.c-alt { background: var(--c-alt); fill: var(--c-alt); } i.c-neg, r
   .inp { border: 0; border-bottom: 1px solid #ccc; border-radius: 0; padding: 2px 0; background: transparent; }
   .seg button { display: none; } .seg button[aria-pressed="true"] { display: block; background: none; color: #000; padding: 2px 0; } .seg { border: 0; }
   .gallery button { display: none; } .gallery button[aria-pressed="true"] { display: grid; } .gallery { display: block; max-width: 220px; } #det-horas, #det-curva { display: none; } .st.no { color: #8a5a00; }
+  .fluxo .off, .fluxo .dim { opacity: 1; } .fluxo .pontos { display: none; } .fluxo { break-inside: avoid; } #fluxo { --dg-w: 0; }
   .tip { display: none; } .diagram svg { min-width: 0; }
 }
 #est { display: grid; grid-template-columns: repeat(3, 1fr); }

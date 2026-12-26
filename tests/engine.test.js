@@ -14,7 +14,22 @@ near(e.items.reduce((s, i) => s + i.perda, 0), 100 - e.rte * 100, 1e-9);   // a 
 // cada transformador entra nos dois sentidos
 near(BE.eff(BE.clean({ nTrafos: 2 })).rte / e.rte, 0.99 ** 4, 1e-9);
 
+// ---------- fluxo do ciclo: ida até as células, volta até a carga ----------
+for (const o of [{}, { nTrafos: 1 }, { nTrafos: 2 }, { planta: { topologia: 'mt' } }]) {
+  const R = BE.run(o), F = R.fluxo.estudo, c = R.size.ciclo, todas = F.ida.concat(F.volta);
+  todas.forEach((x, i) => near(x.antes, i ? todas[i - 1].depois : F.entrada));
+  near(F.entrada, c.cargaRede); near(F.guardado, c.descargaCC); near(F.entregue, c.entregue);
+  near(F.perdas.reduce((s, x) => s + x.total, 0), c.perdas); near(F.perdas.reduce((s, x) => s + x.pp, 0), 100 - R.eff.rte * 100);
+  near(R.fluxo.cem.entregue, R.eff.rte * 100); near(R.fluxo.cem.perdas[0].pp, F.perdas[0].pp);
+  assert.deepStrictEqual(F.ida.map(x => x.id), R.eff.nTr ? ['cabos', 'trafo', 'pcs', 'bateria'] : ['cabos', 'pcs', 'bateria']); assert.strictEqual(F.volta[F.volta.length - 1].id, 'aux');
+}
+// balanço publicado de um sistema em média tensão, sem auxiliares: 115,84 → 107,34 → 99,50 MWh, 85,9%
+const pub = BE.fluxo(BE.eff(BE.clean({ rteBat: 92.16, pcs: 98, trafo: 99, nTrafos: 1, cabos: 99.5, aux: 0 })), 115.84);
+near(pub.guardado, 107.34, 0.03); near(pub.entregue, 99.5, 0.03); near(pub.rte, 0.859, 5e-4);
+near(BE.fluxo(e, 0).perdas[0].pp, 0);
+
 // ---------- necessidade por ciclo ----------
+assert.strictEqual(BE.clean({}).cobertura, 100);   // o padrão atende todo o consumo da ponta
 let nd = BE.need(p0);
 near(nd.eCiclo, 4620 / 22); near(nd.pReq, 210 / 3); assert.strictEqual(nd.ciclosAno, 264);
 nd = BE.need(BE.clean({ estrategia: 'peak', picoMedido: 560, limite: 470, duracaoPico: 2, fatorForma: 0.6 }));
@@ -140,9 +155,9 @@ assert.strictEqual(BE.clean({ perfil: 'manual' }).perfil, 'industrial'); assert.
 assert.strictEqual(BE.clean({}).necessidade, 'perfil'); assert.strictEqual(BE.clean(BE.clean({})).necessidade, 'perfil'); assert.strictEqual(BE.clean({ energiaPeriodo: 100 }).necessidade, 'manual');
 
 // ---------- cargas críticas e verificações ----------
-const cc = BE.run({ criticas: [{ nome: 'Bomba', kw: 60, partida: 'direta' }, { nome: 'TI', kw: '10', partida: 'xyz' }] });
+const cc = BE.run({ cobertura: 50, criticas: [{ nome: 'Bomba', kw: 60, partida: 'direta' }, { nome: 'TI', kw: '10', partida: 'xyz' }] });
 near(cc.p.potCritica, 70); near(cc.ilha.partida, 60 * 7 + 10); assert.ok(cc.checks.some(c => /partida/.test(c.nome) && c.ok === false) && cc.warns.some(w => /Bomba/.test(w)));
-assert.ok(BE.run({ criticas: [{ nome: 'Bomba', kw: 60, partida: 'inversor' }] }).checks.every(c => c.ok !== false));
+assert.ok(BE.run({ cobertura: 50, criticas: [{ nome: 'Bomba', kw: 60, partida: 'inversor' }] }).checks.every(c => c.ok !== false));
 assert.ok(BE.run({ backup: 'nao' }).checks.some(c => c.ok === null)); assert.ok(BE.run({}).checks.every(c => c.ok !== false), 'exemplo inicial sem pendência');
 
 console.log('engine.test.js: OK');

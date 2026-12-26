@@ -30,12 +30,12 @@
     nome: '', aplicacao: '', concessionaria: '', grupo: 'A4', modalidade: 'verde', estrategia: 'shift',
     demandaContratada: 560,
     perfil: 'industrial', horas: null,                                     // um dos PERFIS, 'manual' (24 kW em horas) ou 'medida' (curva importada)
-    necessidade: 'perfil', cobertura: 50,                                  // 'perfil': energia e potência saem da curva; 'manual': valores informados
+    necessidade: 'perfil', cobertura: 100,                                 // 'perfil': energia e potência saem da curva; 'manual': valores informados
     energiaPeriodo: 4620, dias: 22, ciclosDia: 1,                          // deslocamento de carga
     picoMedido: 560, limite: 530, duracaoPico: 2, fatorForma: 0.6, eventosMes: 22,   // corte de pico
     potGerador: 300, horasGerador: 3, diasGerador: 22, consumoEspecifico: 0.30, precoDiesel: 6.20, omGerador: 0.12,
     emissaoDiesel: 2.68, emissaoRede: 0.04,                                // kgCO2 por litro e por kWh
-    pontaIni: 18, pontaDur: 3, recargaIni: 0, recargaDur: 6,
+    pontaIni: 18, pontaDur: 3, recargaIni: 23, recargaDur: 7,
     tPonta: 2.02, tFora: 0.42, tDemanda: 32, tDemandaPonta: 55,
     mercado: 'acr', precoLivre: 0.30, tusdPonta: 1.60, tusdFora: 0.14,      // mercado livre: energia única + uso da rede por posto
     backup: 'sim', potCritica: 50, autonomia: 0, maxIlha: 10, criticas: [],              // autonomia = horas de reserva que a operação diária não usa
@@ -95,7 +95,18 @@
     const steps = [['Bateria (ida e volta em CC)', bat], ['Conversor (carga e descarga)', pcs * pcs], ['Transformadores (' + nTr + ', dois sentidos)', tr * tr],
       ['Cabos e conexões (dois sentidos)', cab * cab], ['Auxiliares (climatização, controle)', aux]];
     let acc = 100; const items = steps.map(([label, f]) => { const before = acc; acc *= f; return { label, fator: f, antes: before, depois: acc, perda: before - acc }; });
-    return { etaC: path, etaD: path * aux, rte: path * path * aux, items };
+    // as mesmas etapas na ordem em que a energia passa na recarga, da rede até as células; eta vale para um sentido
+    const etapas = [{ id: 'cabos', campo: 'cabos', label: 'Cabos e conexões', eta: cab }].concat(nTr ? { id: 'trafo', campo: 'trafo', label: nTr > 1 ? nTr + ' transformadores' : 'Transformador', eta: tr } : [],
+      { id: 'pcs', campo: 'pcs', label: 'Conversor', eta: pcs }, { id: 'bateria', campo: 'rteBat', label: 'Bateria', eta: Math.sqrt(bat) });
+    return { etaC: path, etaD: path * aux, rte: path * path * aux, items, nTr, etapas, aux: { id: 'aux', campo: 'aux', label: 'Auxiliares', eta: aux } };
+  }
+  // energia antes e depois de cada etapa quando `entrada` kWh saem da rede: ida até as células e volta até a carga, com os auxiliares no fim
+  function fluxo(e, entrada) {
+    let v = entrada; const passa = x => { const antes = v; v *= x.eta; return { ...x, antes, depois: v, perda: antes - v }; };
+    const ida = e.etapas.map(passa), guardado = v, volta = e.etapas.slice().reverse().concat(e.aux).map(passa);
+    const perdas = e.etapas.slice().reverse().concat(e.aux).map(({ id, campo, label }) => {
+      const de = l => (l.find(x => x.id === id) || { perda: 0 }).perda, i = de(ida), d = de(volta); return { id, campo, label, ida: i, volta: d, total: i + d, pp: entrada > 0 ? (i + d) / entrada * 100 : 0 }; });
+    return { entrada, guardado, entregue: v, ida, volta, perdas, total: { ida: entrada - guardado, volta: guardado - v, total: entrada - v, pp: 100 - e.rte * 100 }, etaIda: e.etaC, etaVolta: e.etaD, rte: e.rte, rteSemAux: e.etaC * e.etaC };
   }
 
   // ---------- o que o sistema precisa entregar por ciclo, no ponto de conexão ----------
@@ -284,15 +295,15 @@
     return { ...d, antes, warns, usoTrafo, picoAntes: Math.max(...antes), picoDepois: Math.max(...rede) };
   }
 
-  // ---------- operação em ilha ----------
+  // ---------- modo off-grid ----------
   function ilha(p, nd, e, sz, plan, dia) {
     const kva = p.planta.trafos, n0 = plan.fleet[0].n, porCabine = p.planta.topologia === 'bt' ? Math.ceil(n0 * Math.max(...kva) / sum(kva) - 1e-9) : n0;
     const cheia = plan.rows[0].entregavel, h = v => p.potCritica > 0 ? Math.max(v, 0) / p.potCritica : null, warns = [];
     if (p.backup !== 'sim' || p.planta.topologia === 'atual') return { ativo: false, warns };
-    if (porCabine > p.maxIlha) warns.push('Em ilha seriam ' + porCabine + ' unidades em paralelo na mesma cabine, acima do limite informado de ' + p.maxIlha + '.');
-    if (p.planta.topologia !== 'bt' && p.potCritica < Math.max(...dia.carga) - 0.5) warns.push('Nesta topologia a ilha alimenta a planta inteira: a potência crítica deve cobrir a carga total, de até ' + Math.round(Math.max(...dia.carga)) + ' kW.');
+    if (porCabine > p.maxIlha) warns.push('No modo off-grid seriam ' + porCabine + ' unidades em paralelo na mesma cabine, acima do limite informado de ' + p.maxIlha + '.');
+    if (p.planta.topologia !== 'bt' && p.potCritica < Math.max(...dia.carga) - 0.5) warns.push('Nesta topologia o modo off-grid alimenta a planta inteira: a potência crítica deve cobrir a carga total, de até ' + Math.round(Math.max(...dia.carga)) + ' kW.');
     const motor = p.criticas.reduce((a, c) => (c.kw * PARTIDA[c.partida] - c.kw > a.extra ? { extra: c.kw * PARTIDA[c.partida] - c.kw, nome: c.nome } : a), { extra: 0, nome: '' }), partida = p.potCritica + motor.extra, pBess = n0 * p.pUnit;
-    if (motor.extra && partida > pBess) warns.push('Em ilha, a partida de "' + (motor.nome || 'motor') + '" pode pedir cerca de ' + Math.round(partida) + ' kW, e o BESS tem ' + Math.round(pBess) + ' kW. Use partida suave ou inversor, ou mais unidades.');
+    if (motor.extra && partida > pBess) warns.push('No modo off-grid, a partida de "' + (motor.nome || 'motor') + '" pode pedir cerca de ' + Math.round(partida) + ' kW, e o BESS tem ' + Math.round(pBess) + ' kW. Use partida suave ou inversor, ou mais unidades.');
     return { ativo: true, partida, motor: motor.extra > 0, pBess, porCabine, autonomiaCheia: h(cheia), autonomiaPosCiclo: h(cheia - dia.entregue), warns };
   }
 
@@ -347,8 +358,8 @@
     add('A recarga cabe na demanda contratada', !dia.rec.length ? dia.entregue <= 0 : pico <= p.demandaContratada + 0.5 && dia.pRec <= sz.pNom + 1e-6, 'até ' + R0(pico) + ' kW de ' + R0(p.demandaContratada) + ' kW');
     add('Os transformadores suportam o dia com BESS', dia.usoTrafo <= 1.001, Math.round(dia.usoTrafo * 100) + ' % de ' + R0(sum(p.planta.trafos)) + ' kVA');
     if (!il.ativo) { add('Backup das cargas críticas', null, 'sem backup neste estudo'); return out; }
-    add('O BESS sustenta as cargas críticas em ilha', il.pBess >= p.potCritica - 0.5, R0(p.potCritica) + ' kW críticos, ' + R0(il.pBess) + ' kW de BESS');
-    add('A partida dos motores cabe na ilha', il.motor ? il.partida <= il.pBess : null, il.motor ? 'até ' + R0(il.partida) + ' kW na partida' : 'nenhum motor com partida pesada informado');
+    add('O BESS sustenta as cargas críticas no modo off-grid', il.pBess >= p.potCritica - 0.5, R0(p.potCritica) + ' kW críticos, ' + R0(il.pBess) + ' kW de BESS');
+    add('A partida dos motores cabe na potência off-grid', il.motor ? il.partida <= il.pBess : null, il.motor ? 'até ' + R0(il.partida) + ' kW na partida' : 'nenhum motor com partida pesada informado');
     add('Unidades em paralelo dentro do limite', il.porCabine <= p.maxIlha, il.porCabine + ' por cabine, máximo ' + p.maxIlha);
     return out;
   }
@@ -364,11 +375,11 @@
     if (sz.coberturaPot < 1 - 1e-9 && sz.n * p.pUnit < nd.pDim) warns.push('A potência instalada (' + Math.round(sz.pNom) + ' kW) fica abaixo da exigida (' + Math.round(nd.pDim) + ' kW).');
     if (sz.coberturaBol < 1 - p.tolerancia / 100 - 1e-9) warns.push('Com ' + sz.n + ' unidade(s) o sistema entrega ' + Math.round(sz.coberturaBol * 100) + '% da energia exigida já no início de vida.');
     const dia = profile(p, nd, e, sz, ld), il = ilha(p, nd, e, sz, plan, dia);
-    return { p, eff: e, need: nd, size: sz, ret, planos: pl, plano: plan, fin, finAlt: finance(p, nd, e, pl[p.plano === 'aug' ? 'bol' : 'aug'], ld), sens: sens(p), ilha: il, perdaSerie: perdaSerie(p, ld),
+    return { p, eff: e, fluxo: { estudo: fluxo(e, sz.ciclo.cargaRede), cem: fluxo(e, 100) }, need: nd, size: sz, ret, planos: pl, plano: plan, fin, finAlt: finance(p, nd, e, pl[p.plano === 'aug' ? 'bol' : 'aug'], ld), sens: sens(p), ilha: il, perdaSerie: perdaSerie(p, ld),
       diesel: diesel(p, nd, e, sz), dia, carga: resumoCarga(p), checks: verificar(p, nd, { ...sz, n: plan.fleet[0].n, pNom: plan.fleet[0].n * p.pUnit, entregavel: plan.rows[0].entregavel, coberturaBol: plan.rows[0].cobertura }, dia, il), warns: warns.concat(il.warns),
       vida: { anoEol: anoEol ? anoEol.ano : null, anoGarantia: nd.ciclosAno > 0 ? p.ciclosGarantidos / nd.ciclosAno : null, anoDeficit: anoDeficit ? anoDeficit.ano : null } };
   }
 
-  const BE = { DEF, KVA, clean, eff, need, soh, size, plans, finance, diesel, run, inWin, parseCurve, PERFIS, PARTIDA };
+  const BE = { DEF, KVA, clean, eff, fluxo, need, soh, size, plans, finance, diesel, run, inWin, parseCurve, PERFIS, PARTIDA };
   if (typeof module !== 'undefined' && module.exports) module.exports = BE; else root.BE = BE;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -203,7 +203,7 @@
                 <label>Cargas críticas, total (kW)<input class="inp" type="number" min="0" step="1" data-k="potCritica" id="pot-critica"></label>
                 <label title="Energia guardada só para o backup, que a operação diária não usa. 0 deixa o backup com o que houver na bateria">Horas garantidas sem rede<input class="inp" type="number" min="0" max="72" step="0.5" data-k="autonomia"></label>
               </div>
-              <label title="Quantas unidades o fabricante permite em paralelo quando elas formam a rede da ilha">Máximo de unidades em paralelo sem rede<input class="inp" type="number" min="1" max="100" step="1" data-k="maxIlha"></label>
+              <label title="Quantas unidades o fabricante permite em paralelo quando operam sem a rede da distribuidora">Máximo de unidades em paralelo no modo off-grid<input class="inp" type="number" min="1" max="100" step="1" data-k="maxIlha"></label>
               <div id="ilha-facts" class="facts"></div>
             </div>
           </div>
@@ -259,6 +259,45 @@
           <div>
             <h3>Onde a energia se perde</h3>
             <div id="rte" class="bars"></div>
+          </div>
+        </div>
+        <div id="fluxo-bloco" class="fluxo">
+          <h3>O caminho da energia em um ciclo</h3>
+          <p class="hint">A bateria carrega pela rede e descarrega na carga. A energia passa duas vezes pelos mesmos equipamentos, e cada passagem perde um pouco. <span class="no-print">Passe o mouse em um equipamento para achar a perda dele na lista acima; clique para editar o rendimento.</span></p>
+          <div class="bar no-print">
+            <button class="btn btn-primary" id="fx-play" type="button">▶ Reproduzir</button>
+            <div id="fx-modo" class="seg" role="group" aria-label="Sentido mostrado">
+              <button type="button" data-v="ida">Ida</button>
+              <button type="button" data-v="volta">Volta</button>
+              <button type="button" data-v="ciclo">Ciclo completo</button>
+            </div>
+            <div id="fx-base" class="seg" role="group" aria-label="Base dos valores">
+              <button type="button" data-v="estudo">Este estudo</button>
+              <button type="button" data-v="cem">A cada 100 kWh da rede</button>
+            </div>
+            <button class="btn btn-secondary" id="fx-png" type="button">Baixar PNG</button>
+          </div>
+          <p class="hint" id="fx-nota"></p>
+          <div id="fx-facts" class="facts"></div>
+          <div id="fluxo" class="diagram"></div>
+          <h3>A conta do rendimento</h3>
+          <div id="fx-conta" class="conta"></div>
+          <div class="cols2">
+            <details>
+              <summary>Perdas por etapa, em tabela</summary>
+              <div class="tbl-wrap"><table class="tbl num" id="fx-tbl"></table></div>
+              <p class="hint">Os valores são arredondados: a soma na tela pode diferir em 0,1.</p>
+            </details>
+            <details>
+              <summary>Como ler e comparar com uma proposta</summary>
+              <p class="hint">O rendimento muda conforme o ponto onde é medido. Antes de comparar, confira qual destes a proposta informa:</p>
+              <table class="tbl" id="fx-front"></table>
+              <ul class="notes">
+                <li>As perdas se multiplicam, não se somam: cada etapa age sobre o que sobrou da anterior.</li>
+                <li>Os auxiliares costumam ficar fora do número anunciado. Pergunte.</li>
+                <li>Na prática o rendimento varia com a potência, a temperatura e o estado de carga. Aqui ele é constante.</li>
+              </ul>
+            </details>
           </div>
         </div>
       </section>
@@ -405,6 +444,7 @@
 <script src="supabase.js"></script>
 <script src="engine.js"></script>
 <script src="diagram.js"></script>
+<script src="flow.js"></script>
 <script src="app.js"></script>
 <script>
   (function () {
